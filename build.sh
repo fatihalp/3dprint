@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="$(cd "$(dirname "$0")" && pwd)"
+BUILD_DIR="$DIR/build"
+APP_NAME="3D Print"
+APP_DIR="$BUILD_DIR/$APP_NAME.app"
+CONTENTS="$APP_DIR/Contents"
+MACOS="$CONTENTS/MacOS"
+DMG_PATH="$BUILD_DIR/3D-Print.dmg"
+SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application: VISIOSOFT TEKNOLOJI ANONIM SIRKETI (TJUL8932F9)}"
+
+rm -rf "$APP_DIR" "$DMG_PATH"
+mkdir -p "$MACOS"
+
+cat > "$CONTENTS/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>3D Print</string>
+    <key>CFBundleDisplayName</key>
+    <string>3D Print</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.visiosoft.3dprint</string>
+    <key>CFBundleVersion</key>
+    <string>1.2</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.2</string>
+    <key>CFBundleExecutable</key>
+    <string>3D Print</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>3D Print connects to your local camera and 3D printer on the LAN.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+</dict>
+</plist>
+EOF
+
+swiftc \
+    -O \
+    -framework AppKit \
+    -framework SwiftUI \
+    -framework Security \
+    -framework Network \
+    -framework CryptoKit \
+    -framework UniformTypeIdentifiers \
+    "$DIR/CameraClient.swift" \
+    "$DIR/MQTTClient.swift" \
+    "$DIR/main.swift" \
+    -o "$MACOS/$APP_NAME"
+
+if security find-identity -v -p codesigning | grep -Fq "$SIGN_IDENTITY"; then
+    codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_DIR"
+    codesign --verify --deep --strict "$APP_DIR"
+    echo "Signed app with: $SIGN_IDENTITY"
+else
+    echo "Warning: Signing identity not found, skipping codesign."
+fi
+
+STAGING="$(mktemp -d)"
+trap 'rm -rf "$STAGING"' EXIT
+cp -R "$APP_DIR" "$STAGING/"
+ln -s /Applications "$STAGING/Applications"
+
+hdiutil create \
+    -volname "$APP_NAME" \
+    -srcfolder "$STAGING" \
+    -ov \
+    -format UDZO \
+    "$DMG_PATH" >/dev/null
+
+if security find-identity -v -p codesigning | grep -Fq "$SIGN_IDENTITY"; then
+    codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
+    codesign --verify --strict "$DMG_PATH"
+    echo "Signed DMG with: $SIGN_IDENTITY"
+fi
+
+echo "Built app: $APP_DIR"
+echo "Built DMG: $DMG_PATH"
