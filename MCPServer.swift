@@ -67,9 +67,18 @@ struct MCPPrinterSnapshot {
 
     var hasActiveJob: Bool {
         guard hasLiveTelemetry else { return false }
-        let s = (state ?? "").lowercased()
-        if s == "printing" || s == "paused" { return true }
-        if s.isEmpty && (filename?.isEmpty == false) { return true }
+        let s = (state ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let inactiveStates: Set<String> = [
+            "idle", "complete", "completed", "cancelled", "canceled", "stopped", "ready", "standby"
+        ]
+        if inactiveStates.contains(s) {
+            return (remainingTimeSec ?? 0) > 0
+        }
+        if !s.isEmpty { return true }
+        if let fn = filename, !fn.isEmpty { return true }
+        if let rem = remainingTimeSec, rem > 0 { return true }
+        if let prog = progress, prog > 0 && prog < 100 { return true }
+        if let code = machineStatusCode, code > 0 { return true }
         return false
     }
 
@@ -808,20 +817,34 @@ final class MCPPrinterBridge: @unchecked Sendable {
         }
     }
 
-    func captureCameraImage(source: String, channel: Int, savePath: String?) -> (data: Data?, meta: String, error: String?) {
+    func captureCameraImage(source: String, cameraName: String?, channel: Int, savePath: String?) -> (data: Data?, meta: String, error: String?) {
+        lock.lock()
+        let curPrinterIP = printerIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        lock.unlock()
+
+        let savedCameras = CameraStore.load(defaultPrinterIP: curPrinterIP)
+        var chosen: CameraProfile?
+        if let name = cameraName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            chosen = savedCameras.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
+        } else if source.lowercased() == "cc2" || source.lowercased() == "internal" {
+            chosen = savedCameras.first(where: { $0.brand == .cc2Internal })
+        } else if let selectedID = CameraStore.loadSelectedID(),
+                  let active = savedCameras.first(where: { $0.id == selectedID && $0.brand != .cc2Internal }) {
+            chosen = active
+        } else {
+            chosen = savedCameras.first(where: { $0.brand != .cc2Internal })
+        }
+
         let src = source.lowercased()
-        if src == "cc2" || src == "internal" {
-            // Try enabling internal webcam stream if MQTT is connected
+        if chosen?.brand == .cc2Internal || (chosen == nil && (src == "cc2" || src == "internal")) {
             let conn = ensureConnected(timeoutSeconds: 2.0)
             if conn.connected {
                 mqtt.sendCommand(method: 1042, params: ["enable": true])
                 mqtt.sendCommand(method: 1054, params: ["Enable": 1])
             }
-
-            lock.lock()
-            let ip = printerIP.trimmingCharacters(in: .whitespacesAndNewlines)
-            lock.unlock()
-            guard let url = URL(string: "http://\(ip):8080/mjpeg") else {
+            let ip = (chosen?.ip.isEmpty == false ? chosen!.ip : curPrinterIP)
+            let port = (chosen?.port ?? 8080) > 0 ? (chosen?.port ?? 8080) : 8080
+            guard let url = URL(string: "http://\(ip):\(port)/mjpeg") else {
                 return (nil, "", "Invalid printer IP for CC2 camera: \(ip)")
             }
 
@@ -868,23 +891,51 @@ final class MCPPrinterBridge: @unchecked Sendable {
                 return (nil, "", captureErr ?? "Failed to capture frame from CC2 camera.")
             }
             return finalizeImage(data: data, sourceLabel: "cc2 (\(url.absoluteString))", savePath: savePath)
-        } else {
-            guard let pw = KeychainHelper.readPassword(service: "filament-camera", account: cameraUser) else {
-                return (nil, "", "External camera password not found. Store it in macOS Keychain (service: 'filament-camera', account: '\(cameraUser)') or set CAMERA_PASSWORD.")
+        } else if let cam = chosen, cam.brand == .customRTSP {
+            let rtsp = cam.ffmpegRTSPURL(printerIP: curPrinterIP)
+            let sem = DispatchSemaphore(value: 0)
+            var captured: Data?
+            var captureErr: String?
+            Task {
+                do { captured = try await RTSPGrabber.fetchFrame(rtspURL: rtsp) }
+                catch { captureErr = error.localizedDescription }
+                sem.signal()
             }
-            let base = cameraHost.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            guard let url = URL(string: "\(base)/ISAPI/Streaming/channels/\(channel)/picture") else {
-                return (nil, "", "Invalid external camera URL: \(base)")
+            _ = sem.wait(timeout: .now() + 8.0)
+            guard let data = captured else {
+                return (nil, "", captureErr ?? "Failed to capture frame from RTSP camera \(cam.name).")
+            }
+            return finalizeImage(data: data, sourceLabel: "\(cam.name) (RTSP)", savePath: savePath)
+        } else {
+            let user = (chosen?.username.isEmpty == false) ? chosen!.username : cameraUser
+            let pw: String?
+            if let camPW = chosen?.password, !camPW.isEmpty {
+                pw = camPW
+            } else {
+                pw = KeychainHelper.readPassword(service: "filament-camera", account: user)
+            }
+            guard let pw, !pw.isEmpty else {
+                return (nil, "", "Camera password not found. Configure it in Camera Manager or macOS Keychain.")
+            }
+            let url: URL?
+            if let cam = chosen, let snap = cam.httpSnapshotURL() {
+                url = snap
+            } else {
+                let base = cameraHost.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                url = URL(string: "\(base)/ISAPI/Streaming/channels/\(channel)/picture")
+            }
+            guard let snapshotURL = url else {
+                return (nil, "", "Invalid camera snapshot URL.")
             }
 
-            let client = CameraClient(username: cameraUser, password: pw)
+            let client = CameraClient(username: user, password: pw)
             let sem = DispatchSemaphore(value: 0)
             var captured: Data?
             var captureErr: String?
 
             Task {
                 do {
-                    captured = try await client.fetchFrame(from: url)
+                    captured = try await client.fetchFrame(from: snapshotURL)
                 } catch {
                     captureErr = error.localizedDescription
                 }
@@ -893,9 +944,10 @@ final class MCPPrinterBridge: @unchecked Sendable {
 
             _ = sem.wait(timeout: .now() + 8.0)
             guard let data = captured else {
-                return (nil, "", captureErr ?? "Failed to fetch snapshot from external camera at \(url.absoluteString).")
+                return (nil, "", captureErr ?? "Failed to fetch snapshot from \(snapshotURL.absoluteString).")
             }
-            return finalizeImage(data: data, sourceLabel: "external (\(url.absoluteString))", savePath: savePath)
+            let label = chosen.map { "\($0.name) [\($0.brand.rawValue)] (\(snapshotURL.absoluteString))" } ?? "external (\(snapshotURL.absoluteString))"
+            return finalizeImage(data: data, sourceLabel: label, savePath: savePath)
         }
     }
 
@@ -1045,11 +1097,15 @@ final class MCPServer {
                         "source": [
                             "type": "string",
                             "enum": ["external", "cc2"],
-                            "description": "Camera source: 'external' (default) or 'cc2' internal webcam."
+                            "description": "Camera source: 'external' (default, uses active configured Hikvision/Dahua/RTSP camera) or 'cc2' internal webcam."
+                        ],
+                        "camera_name": [
+                            "type": "string",
+                            "description": "Optional name of a specific camera configured in Camera Manager."
                         ],
                         "channel": [
                             "type": "integer",
-                            "description": "External IP camera channel (default: 101)."
+                            "description": "Fallback external camera channel (default: 101)."
                         ],
                         "save_path": [
                             "type": "string",
@@ -1199,9 +1255,10 @@ final class MCPServer {
 
         case "capture_camera_image":
             let source = (arguments["source"] as? String) ?? "external"
+            let cameraName = arguments["camera_name"] as? String
             let channel = (arguments["channel"] as? Int) ?? 101
             let savePath = arguments["save_path"] as? String
-            let res = bridge.captureCameraImage(source: source, channel: channel, savePath: savePath)
+            let res = bridge.captureCameraImage(source: source, cameraName: cameraName, channel: channel, savePath: savePath)
             if let err = res.error { return textToolResult(err, isError: true) }
             guard let data = res.data else { return textToolResult("No image data received.", isError: true) }
             return [

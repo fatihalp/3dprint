@@ -26,9 +26,9 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key>
     <string>com.visiosoft.3dprint</string>
     <key>CFBundleVersion</key>
-    <string>1.4</string>
+    <string>1.5</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.4</string>
+    <string>1.5</string>
     <key>CFBundleExecutable</key>
     <string>3D Print</string>
     <key>CFBundlePackageType</key>
@@ -59,6 +59,7 @@ swiftc \
     -framework CryptoKit \
     -framework UniformTypeIdentifiers \
     "$DIR/CameraClient.swift" \
+    "$DIR/CameraManager.swift" \
     "$DIR/MQTTClient.swift" \
     "$DIR/MCPServer.swift" \
     "$DIR/CanvasViews.swift" \
