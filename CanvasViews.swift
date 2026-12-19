@@ -16,7 +16,7 @@ struct MinimalFilamentTab: View {
     }
 
     private var isActivelyPrinting: Bool {
-        (printer.status.state ?? "").lowercased() == "printing"
+        printer.status.displayState.lowercased() == "printing"
     }
 
     private var canLoadSelected: Bool {
@@ -184,60 +184,6 @@ struct MinimalFilamentTab: View {
 
             Divider().opacity(0.28)
 
-            // All 4 Slots Status Overview
-            VStack(alignment: .leading, spacing: 8) {
-                Text("ALL SLOTS STATUS")
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundColor(.secondary)
-
-                VStack(spacing: 6) {
-                    ForEach(0..<4, id: \.self) { idx in
-                        let slot = printer.isPrinterConnected ? slotsByIndex[idx] : nil
-                        let isSelected = selectedSlotIndex == idx
-                        Button(action: { selectedSlotIndex = idx }) {
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(slot.map { $0.isEmptySlot ? Color.gray.opacity(0.35) : colorFromHex($0.colorHex) } ?? Color.gray.opacity(0.3))
-                                    .frame(width: 10, height: 10)
-                                Text("A\(idx + 1)")
-                                    .font(.caption.weight(.semibold))
-                                    .frame(width: 22, alignment: .leading)
-                                Text(slot?.displayName ?? "N/A")
-                                    .font(.caption)
-                                    .foregroundColor(.primary)
-                                if let br = slot?.brand, !br.isEmpty {
-                                    Text("· \(br)")
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                Text(slot?.statusLabel ?? "N/A")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundColor(slot?.statusColor ?? .secondary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background((slot?.statusColor ?? .secondary).opacity(0.14), in: Capsule())
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7)
-                                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.035))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7)
-                                    .stroke(isSelected ? Color.accentColor.opacity(0.6) : Color.clear, lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            Divider().opacity(0.28)
-
             // Auto-Refill Toggle (method 2004)
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -356,13 +302,17 @@ struct CanvasDiagramView: View {
                 .padding(.trailing, 12)
             }
 
-            // 2x2 Spool Grid matching ElegooSlicer: Left column [1, 2], Right column [4, 3]
+            // 2x2 Unified Spool Grid: Left column [1, 2], Right column [4, 3]
+            // Each spool displays its color, material, AND live status badge (Loaded / Preloaded / Empty / N/A)
             HStack(spacing: 18) {
                 VStack(spacing: 14) {
                     SpoolButton(
                         slotNumber: 1,
                         label: spoolLabel(0),
+                        statusText: isConnected ? (slotsByIndex[0]?.statusLabel ?? "N/A") : "N/A",
+                        statusColor: isConnected ? (slotsByIndex[0]?.statusColor ?? .secondary) : .secondary,
                         color: spoolColor(0),
+                        isEmpty: !isConnected || (slotsByIndex[0]?.isEmptySlot ?? true),
                         isSelected: selectedSlotIndex == 0,
                         isLoaded: isConnected && activeTrayId == 0,
                         badgeOnLeft: true
@@ -371,7 +321,10 @@ struct CanvasDiagramView: View {
                     SpoolButton(
                         slotNumber: 2,
                         label: spoolLabel(1),
+                        statusText: isConnected ? (slotsByIndex[1]?.statusLabel ?? "N/A") : "N/A",
+                        statusColor: isConnected ? (slotsByIndex[1]?.statusColor ?? .secondary) : .secondary,
                         color: spoolColor(1),
+                        isEmpty: !isConnected || (slotsByIndex[1]?.isEmptySlot ?? true),
                         isSelected: selectedSlotIndex == 1,
                         isLoaded: isConnected && activeTrayId == 1,
                         badgeOnLeft: true
@@ -382,7 +335,10 @@ struct CanvasDiagramView: View {
                     SpoolButton(
                         slotNumber: 4,
                         label: spoolLabel(3),
+                        statusText: isConnected ? (slotsByIndex[3]?.statusLabel ?? "N/A") : "N/A",
+                        statusColor: isConnected ? (slotsByIndex[3]?.statusColor ?? .secondary) : .secondary,
                         color: spoolColor(3),
+                        isEmpty: !isConnected || (slotsByIndex[3]?.isEmptySlot ?? true),
                         isSelected: selectedSlotIndex == 3,
                         isLoaded: isConnected && activeTrayId == 3,
                         badgeOnLeft: false
@@ -391,7 +347,10 @@ struct CanvasDiagramView: View {
                     SpoolButton(
                         slotNumber: 3,
                         label: spoolLabel(2),
+                        statusText: isConnected ? (slotsByIndex[2]?.statusLabel ?? "N/A") : "N/A",
+                        statusColor: isConnected ? (slotsByIndex[2]?.statusColor ?? .secondary) : .secondary,
                         color: spoolColor(2),
+                        isEmpty: !isConnected || (slotsByIndex[2]?.isEmptySlot ?? true),
                         isSelected: selectedSlotIndex == 2,
                         isLoaded: isConnected && activeTrayId == 2,
                         badgeOnLeft: false
@@ -413,7 +372,10 @@ struct CanvasDiagramView: View {
 struct SpoolButton: View {
     let slotNumber: Int
     let label: String
+    let statusText: String
+    let statusColor: Color
     let color: Color
+    let isEmpty: Bool
     let isSelected: Bool
     let isLoaded: Bool
     let badgeOnLeft: Bool
@@ -421,51 +383,76 @@ struct SpoolButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                if badgeOnLeft {
-                    slotBadge
-                }
+            VStack(spacing: 5) {
+                HStack(spacing: 8) {
+                    if badgeOnLeft {
+                        slotBadge
+                    }
 
-                ZStack {
-                    // Outer spool ring
-                    Circle()
-                        .fill(color)
-                        .frame(width: 64, height: 64)
-                        .overlay(
+                    ZStack {
+                        // Outer spool ring
+                        if isEmpty {
                             Circle()
-                                .stroke(isSelected ? Color.accentColor : Color.white.opacity(0.35), lineWidth: isSelected ? 2.5 : 1)
-                        )
-                        .shadow(color: isSelected ? Color.accentColor.opacity(0.45) : .clear, radius: 4)
-
-                    // Center hub hole
-                    Circle()
-                        .fill(Color(NSColor.windowBackgroundColor).opacity(0.85))
-                        .frame(width: 22, height: 22)
-                        .overlay(
+                                .fill(Color.primary.opacity(0.05))
+                                .frame(width: 64, height: 64)
+                                .overlay(
+                                    Circle()
+                                        .stroke(
+                                            isSelected ? Color.accentColor : Color.secondary.opacity(0.35),
+                                            style: StrokeStyle(lineWidth: isSelected ? 2.5 : 1.2, dash: isSelected ? [] : [4, 3])
+                                        )
+                                )
+                        } else {
                             Circle()
-                                .stroke(Color.white.opacity(0.25), lineWidth: 1)
-                        )
+                                .fill(color)
+                                .frame(width: 64, height: 64)
+                                .overlay(
+                                    Circle()
+                                        .stroke(isSelected ? Color.accentColor : Color.white.opacity(0.35), lineWidth: isSelected ? 2.5 : 1)
+                                )
+                                .shadow(color: isSelected ? Color.accentColor.opacity(0.45) : .clear, radius: 4)
+                        }
 
-                    // Material text at bottom of spool
-                    Text(label)
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundColor(.white)
-                        .shadow(color: .black.opacity(0.7), radius: 1.5, x: 0, y: 1)
-                        .offset(y: 20)
-
-                    // Loaded dot indicator
-                    if isLoaded {
+                        // Center hub hole
                         Circle()
-                            .fill(Color.green)
-                            .frame(width: 9, height: 9)
-                            .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 1))
-                            .offset(x: 22, y: -22)
+                            .fill(Color(NSColor.windowBackgroundColor).opacity(0.88))
+                            .frame(width: 22, height: 22)
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.white.opacity(0.22), lineWidth: 1)
+                            )
+
+                        // Material text at bottom of spool
+                        Text(label)
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(isEmpty ? .secondary : .white)
+                            .shadow(color: isEmpty ? .clear : .black.opacity(0.7), radius: 1.5, x: 0, y: 1)
+                            .offset(y: 20)
+
+                        // Loaded dot indicator
+                        if isLoaded {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 9, height: 9)
+                                .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 1))
+                                .offset(x: 22, y: -22)
+                        }
+                    }
+
+                    if !badgeOnLeft {
+                        slotBadge
                     }
                 }
 
-                if !badgeOnLeft {
-                    slotBadge
-                }
+                // Live status pill directly beneath each spool
+                Text(statusText)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(statusColor)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1.5)
+                    .background(statusColor.opacity(0.15), in: Capsule())
+                    .padding(.leading, badgeOnLeft ? 30 : 0)
+                    .padding(.trailing, badgeOnLeft ? 0 : 30)
             }
         }
         .buttonStyle(.plain)

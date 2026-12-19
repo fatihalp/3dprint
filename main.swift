@@ -392,7 +392,7 @@ struct FilamentSlot: Identifiable, Equatable {
     var isActive: Bool
 
     var isEmptySlot: Bool {
-        status == 0 && (material.isEmpty || material == "—") && filamentType.isEmpty
+        status == 0 && !isActive
     }
 
     var shortLabel: String {
@@ -1557,9 +1557,10 @@ struct InspectorView: View {
 
     private var stateColor: Color {
         if !printer.status.isOnline { return .red }
-        switch (printer.status.state ?? "").lowercased() {
+        switch printer.status.displayState.lowercased() {
         case "printing": return .green
-        case "paused": return .orange
+        case "paused", "pausing": return .orange
+        case "error", "emergency stop": return .red
         default: return .secondary
         }
     }
