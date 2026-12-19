@@ -281,75 +281,112 @@ final class CameraViewModel: ObservableObject {
     }
 }
 
-// MARK: - Printer Models
+// MARK: - Printer Models (Elegoo Centauri Carbon 2 · Live-Only Telemetry)
 
 struct FilamentSlot: Identifiable, Equatable {
     let id: Int
+    var brand: String
+    var filamentType: String
     var material: String
     var colorHex: String
     var status: Int
+    var minTemp: Int?
+    var maxTemp: Int?
     var isActive: Bool
+
+    var isEmptySlot: Bool {
+        status == 0 && (material.isEmpty || material == "—") && filamentType.isEmpty
+    }
+
+    var shortLabel: String {
+        if isEmptySlot { return "Empty" }
+        let s = !filamentType.isEmpty ? filamentType : material
+        return s.isEmpty ? "—" : s
+    }
+
+    var displayName: String {
+        if isEmptySlot { return "Empty" }
+        return !material.isEmpty ? material : (filamentType.isEmpty ? "Unknown" : filamentType)
+    }
+}
+
+struct PrinterFileItem: Identifiable, Equatable {
+    var id: String { name }
+    let name: String
+    let sizeBytes: Int64?
 }
 
 struct PrinterStatus {
-    var printerName: String = "3dvisio"
+    var printerName: String?
+    var modelName: String?
+    var firmwareVersion: String?
     var isOnline: Bool = false
-    var state: String = ""
-    var machineStatusCode: Int = 0
-    var progress: Int = 0
-    var filename: String = ""
-    var currentLayer: Int = 0
-    var totalLayer: Int = 0
-    var printDurationSec: Int = 0
-    var remainingTimeSec: Int = 0
-    var nozzleTemp: Double = 0
-    var nozzleTarget: Double = 0
-    var bedTemp: Double = 0
-    var bedTarget: Double = 0
-    var chamberTemp: Double = 0
-    var posX: Double = 0
-    var posY: Double = 0
-    var posZ: Double = 0
-    var speedMode: Int = 1
-    var modelFanPct: Int = 0
-    var auxFanPct: Int = 0
-    var caseFanPct: Int = 0
-    var ledOn: Bool = false
+    var state: String?
+    var machineStatusCode: Int?
+    var progress: Int?
+    var filename: String?
+    var currentLayer: Int?
+    var totalLayer: Int?
+    var printDurationSec: Int?
+    var remainingTimeSec: Int?
+    var nozzleTemp: Double?
+    var nozzleTarget: Double?
+    var bedTemp: Double?
+    var bedTarget: Double?
+    var chamberTemp: Double?
+    var posX: Double?
+    var posY: Double?
+    var posZ: Double?
+    var speedMode: Int?
+    var modelFanPct: Int?
+    var auxFanPct: Int?
+    var caseFanPct: Int?
+    var ledOn: Bool?
+    var autoRefill: Bool?
     var exceptions: [Int] = []
     var slots: [FilamentSlot] = []
-    var activeTrayId: Int = -1
+    var activeTrayId: Int?
+    var diskTotalBytes: Int64?
+    var diskFreeBytes: Int64?
     var lastUpdate: Date?
     var cameraReported: Bool?
     var currentJobUUID: String = ""
 
+    var hasLiveTelemetry: Bool {
+        isOnline && lastUpdate != nil
+    }
+
     var speedModeLabel: String {
-        switch speedMode {
+        guard let mode = speedMode else { return "N/A" }
+        switch mode {
         case 0: return "Silent"
         case 1: return "Balanced"
         case 2: return "Sport"
         case 3: return "Ludicrous"
-        default: return "Mode \(speedMode)"
+        default: return "Mode \(mode)"
         }
     }
 
     var displayState: String {
         if !isOnline { return "Offline" }
-        switch state.lowercased() {
+        guard let raw = state else { return hasLiveTelemetry ? "Idle" : "Connecting..." }
+        switch raw.lowercased() {
         case "printing": return "Printing"
         case "paused": return "Paused"
         case "complete", "completed": return "Completed"
         case "":
-            return filename.isEmpty ? "Idle" : "Active"
+            return (filename?.isEmpty == false) ? "Active" : "Idle"
         default:
-            return state.capitalized
+            return raw.capitalized
         }
     }
 }
 
 enum InspectorTab: String, CaseIterable, Identifiable {
     case status = "Status"
+    case filament = "Filament"
     case controls = "Controls"
-    case upload = "Upload"
+    case files = "Files"
     var id: String { rawValue }
 }
 
@@ -365,18 +402,20 @@ final class PrinterViewModel: ObservableObject {
     @Published var printerSN: String
     @Published var accessCode: String
     @Published var mqttConnected = false
+    @Published var isConnecting = false
     @Published var mqttMessage: String?
     @Published var showConnectionPopover = false
 
-    // Control inputs
-    @Published var desiredNozzle: Int = 215
-    @Published var desiredBed: Int = 60
+    // Control inputs (synced from live printer telemetry once connected)
+    @Published var desiredNozzle: Int = 0
+    @Published var desiredBed: Int = 0
     @Published var desiredModelFan: Double = 0
     @Published var desiredAuxFan: Double = 0
-    @Published var desiredCaseFan: Double = 10
+    @Published var desiredCaseFan: Double = 0
+    @Published var jogStepMM: Double = 10
     @Published var controlFeedback: (text: String, isError: Bool)?
 
-    // File upload & print
+    // File upload & on-printer files
     @Published var selectedGcodeURL: URL?
     @Published var selectedGcodeSize: String?
     @Published var autoBedLeveling: Bool = false
@@ -384,6 +423,8 @@ final class PrinterViewModel: ObservableObject {
     @Published var startImmediately: Bool = true
     @Published var isUploading: Bool = false
     @Published var uploadStatus: (text: String, isError: Bool)?
+    @Published var localFiles: [PrinterFileItem] = []
+    @Published var isLoadingFiles: Bool = false
 
     private let mqtt = CC2MQTTClient()
     private let fileServer = LocalFileServer()
@@ -429,7 +470,8 @@ final class PrinterViewModel: ObservableObject {
         defaults.set(printerIP, forKey: "cc2.printerIP")
         defaults.set(printerSN, forKey: "cc2.printerSN")
         defaults.set(accessCode, forKey: "cc2.accessCode")
-        mqttMessage = "Connecting..."
+        isConnecting = true
+        mqttMessage = "Connecting to \(printerIP.trimmingCharacters(in: .whitespacesAndNewlines))..."
         mqtt.connect(
             host: printerIP.trimmingCharacters(in: .whitespacesAndNewlines),
             port: 1883,
@@ -441,7 +483,11 @@ final class PrinterViewModel: ObservableObject {
 
     func disconnectLAN() {
         mqtt.disconnect()
+        isConnecting = false
         mqttConnected = false
+        syncedControlsOnce = false
+        status = PrinterStatus()
+        localFiles = []
         mqttMessage = "Disconnected"
     }
 
@@ -468,6 +514,138 @@ final class PrinterViewModel: ObservableObject {
         guard requireMQTT() else { return }
         mqtt.sendCommand(method: 1022)
         flashControl("Print stopped")
+    }
+
+    func emergencyStop() {
+        guard requireMQTT() else { return }
+        mqtt.sendCommand(method: 1007)
+        flashControl("Emergency stop sent", isError: true)
+    }
+
+    func homeAxes(_ axes: String = "xyz") {
+        guard requireMQTT() else { return }
+        mqtt.sendCommand(method: 1026, params: ["homed_axes": axes.lowercased()])
+        flashControl("Homing \(axes.uppercased())...")
+    }
+
+    func moveAxis(_ axis: String, distance: Double) {
+        guard requireMQTT() else { return }
+        mqtt.sendCommand(method: 1027, params: ["axes": axis.lowercased(), "distance": distance])
+        let sign = distance >= 0 ? "+" : ""
+        flashControl("Move \(axis.uppercased()) \(sign)\(Int(distance))mm")
+    }
+
+    func runCalibration(_ method: Int, label: String) {
+        guard requireMQTT() else { return }
+        mqtt.sendCommand(method: method, params: [:])
+        flashControl("Started \(label)")
+    }
+
+    func enableInternalWebcam(_ enable: Bool) {
+        guard requireMQTT() else { return }
+        mqtt.sendCommand(method: 1042, params: ["enable": enable])
+        if enable {
+            mqtt.sendCommand(method: 1054, params: ["Enable": 1])
+        }
+        flashControl(enable ? "Webcam stream enabled" : "Webcam stream disabled")
+    }
+
+    // MARK: - 4-Slot CANVAS Filament APIs (2001-2005)
+
+    func refreshCanvasStatus() {
+        guard requireMQTT() else { return }
+        mqtt.sendCommand(method: 2005, params: [:])
+        mqtt.sendCommand(method: 1002, params: [:])
+        flashControl("Refreshing CANVAS slots...")
+    }
+
+    func loadCanvasSlot(_ slot: Int) {
+        guard requireMQTT() else { return }
+        let clamped = min(3, max(0, slot))
+        mqtt.sendCommand(method: 2001, params: ["canvas_id": 0, "tray_id": clamped])
+        flashControl("Loading Slot \(clamped + 1) (A\(clamped + 1))...")
+    }
+
+    func unloadCanvasSlot(_ slot: Int) {
+        guard requireMQTT() else { return }
+        let clamped = min(3, max(0, slot))
+        mqtt.sendCommand(method: 2002, params: ["canvas_id": 0, "tray_id": clamped])
+        flashControl("Unloading Slot \(clamped + 1) (A\(clamped + 1))...")
+    }
+
+    func setCanvasFilamentInfo(slot: Int, brand: String, type: String, name: String, colorHex: String, minTemp: Int, maxTemp: Int) {
+        guard requireMQTT() else { return }
+        let clamped = min(3, max(0, slot))
+        var cleanColor = colorHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanColor.hasPrefix("#") && (cleanColor.count == 6 || cleanColor.count == 3) {
+            cleanColor = "#" + cleanColor
+        }
+        if cleanColor.isEmpty { cleanColor = "#16803C" }
+        mqtt.sendCommand(method: 2003, params: [
+            "canvas_id": 0,
+            "tray_id": clamped,
+            "brand": brand.isEmpty ? "ELEGOO" : brand,
+            "filament_type": type.isEmpty ? "PLA" : type,
+            "filament_name": name.isEmpty ? type : name,
+            "filament_code": "",
+            "filament_color": cleanColor,
+            "filament_min_temp": minTemp,
+            "filament_max_temp": maxTemp
+        ])
+        flashControl("Updated Slot \(clamped + 1) (\(name.isEmpty ? type : name))")
+        Task {
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            self.mqtt.sendCommand(method: 2005, params: [:])
+        }
+    }
+
+    func setAutoRefill(_ enabled: Bool) {
+        guard requireMQTT() else { return }
+        status.autoRefill = enabled
+        mqtt.sendCommand(method: 2004, params: ["auto_refill": enabled])
+        flashControl("Auto-Refill \(enabled ? "enabled" : "disabled")")
+    }
+
+    // MARK: - On-Printer Files APIs (1044, 1047, 1048, 1020)
+
+    func refreshLocalFiles() {
+        guard requireMQTT() else { return }
+        isLoadingFiles = true
+        mqtt.sendCommand(method: 1044, params: ["storage_media": "local", "offset": 0, "limit": 50])
+        mqtt.sendCommand(method: 1048, params: [:])
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            self.isLoadingFiles = false
+        }
+    }
+
+    func startLocalFile(_ filename: String) {
+        guard requireMQTT() else { return }
+        mqtt.sendCommand(method: 1020, params: [
+            "file_name": filename,
+            "filename": filename,
+            "storage_media": "local",
+            "config": [
+                "auto_bed_leveling": autoBedLeveling,
+                "bed_level_force": false,
+                "delay_video": false,
+                "slot_map": [["canvas_id": 0, "t": 0, "tray_id": selectedSlot]]
+            ]
+        ])
+        flashControl("Starting \(filename)...")
+    }
+
+    func deleteLocalFile(_ filename: String) {
+        guard requireMQTT() else { return }
+        mqtt.sendCommand(method: 1047, params: [
+            "storage_media": "local",
+            "file_path": [filename]
+        ])
+        flashControl("Deleted \(filename)")
+        Task {
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            self.refreshLocalFiles()
+        }
     }
 
     func setSpeedMode(_ mode: Int) {
@@ -583,8 +761,21 @@ final class PrinterViewModel: ObservableObject {
         }
     }
 
+    var isPrinterConnected: Bool {
+        mqttConnected && status.isOnline
+    }
+
+    var hasActiveJob: Bool {
+        guard isPrinterConnected else { return false }
+        let s = (status.state ?? "").lowercased()
+        if s == "printing" || s == "paused" { return true }
+        if s.isEmpty && (status.filename?.isEmpty == false) { return true }
+        return false
+    }
+
     private func requireMQTT() -> Bool {
-        if !mqttConnected {
+        if !isPrinterConnected {
+            flashControl("Printer is offline. Connect over LAN first.", isError: true)
             showConnectionPopover = true
             return false
         }
@@ -606,14 +797,18 @@ final class PrinterViewModel: ObservableObject {
     private func handleMQTTEvent(_ event: CC2MQTTClient.ConnectionEvent) {
         switch event {
         case .connected:
+            isConnecting = false
             mqttConnected = true
             mqttMessage = "Connected"
             status.isOnline = true
             showConnectionPopover = false
             flashControl("Connected via LAN")
         case .disconnected(let reason):
+            isConnecting = false
             mqttConnected = false
-            status.isOnline = false
+            syncedControlsOnce = false
+            status = PrinterStatus()
+            localFiles = []
             mqttMessage = reason ?? "Disconnected"
         case .message(let topic, let payload):
             guard let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return }
@@ -637,6 +832,31 @@ final class PrinterViewModel: ObservableObject {
         status.isOnline = true
         status.lastUpdate = timestamp
 
+        // Attributes (method 1001)
+        if let name = obj["name"] as? String, !name.isEmpty { status.printerName = name }
+        else if let host = obj["hostname"] as? String, !host.isEmpty { status.printerName = host }
+        if let model = obj["model"] as? String, !model.isEmpty { status.modelName = model }
+        if let fw = obj["firmware_version"] as? String, !fw.isEmpty { status.firmwareVersion = fw }
+        else if let fw = obj["version"] as? String, !fw.isEmpty { status.firmwareVersion = fw }
+
+        // Disk capacity (method 1048)
+        if let total = int64(obj["total"] ?? obj["total_size"] ?? obj["capacity"]) { status.diskTotalBytes = total }
+        if let free = int64(obj["free"] ?? obj["free_size"] ?? obj["available"]) { status.diskFreeBytes = free }
+
+        // Local file list (method 1044)
+        if let rawList = (obj["file_list"] ?? obj["files"] ?? obj["list"]) as? [[String: Any]] {
+            isLoadingFiles = false
+            localFiles = rawList.compactMap { item in
+                let name = (item["name"] as? String) ?? (item["filename"] as? String) ?? (item["file_name"] as? String) ?? ""
+                guard !name.isEmpty else { return nil }
+                let size = int64(item["size"] ?? item["file_size"])
+                return PrinterFileItem(name: name, sizeBytes: size)
+            }
+        } else if let rawNames = (obj["file_list"] ?? obj["files"] ?? obj["list"]) as? [String] {
+            isLoadingFiles = false
+            localFiles = rawNames.filter { !$0.isEmpty }.map { PrinterFileItem(name: $0, sizeBytes: nil) }
+        }
+
         if let prog = obj["progress"] as? Int { status.progress = prog }
         if let code = obj["status"] as? Int { status.machineStatusCode = code }
         if let exc = obj["exception_status"] as? [Int] { status.exceptions = exc }
@@ -650,7 +870,7 @@ final class PrinterViewModel: ObservableObject {
             if let uuid = ps["uuid"] as? String {
                 if !uuid.isEmpty && uuid != status.currentJobUUID {
                     status.currentJobUUID = uuid
-                    status.totalLayer = 0
+                    status.totalLayer = nil
                 } else if uuid.isEmpty {
                     status.currentJobUUID = ""
                 }
@@ -696,44 +916,66 @@ final class PrinterViewModel: ObservableObject {
         if let led = obj["led"] as? [String: Any], let st = led["status"] as? Int {
             status.ledOn = (st != 0)
         }
-        if let ci = obj["canvas_info"] as? [String: Any] {
-            let activeTray = ci["active_tray_id"] as? Int ?? status.activeTrayId
+
+        // CANVAS 4-slot status (from api_status canvas_info OR method 2005 response)
+        let canvasContainer = (obj["canvas_info"] as? [String: Any]) ?? (obj["canvas_list"] != nil ? obj : nil)
+        if let ci = canvasContainer {
+            if let ar = ci["auto_refill"] as? Bool {
+                status.autoRefill = ar
+            } else if let arInt = ci["auto_refill"] as? Int {
+                status.autoRefill = (arInt != 0)
+            }
+            let activeTray = (ci["active_tray_id"] as? Int) ?? status.activeTrayId
             status.activeTrayId = activeTray
             if let list = ci["canvas_list"] as? [[String: Any]],
                let first = list.first,
                let trays = first["tray_list"] as? [[String: Any]] {
                 status.slots = trays.compactMap { tray in
                     guard let id = tray["tray_id"] as? Int else { return nil }
+                    let brand = (tray["brand"] as? String) ?? ""
                     let name = (tray["filament_name"] as? String) ?? ""
                     let type = (tray["filament_type"] as? String) ?? ""
                     let material = !name.isEmpty ? name : type
-                    let hex = (tray["filament_color"] as? String) ?? "#666666"
+                    let hex = (tray["filament_color"] as? String) ?? ""
                     let st = (tray["status"] as? Int) ?? 0
+                    let minT = tray["filament_min_temp"] as? Int
+                    let maxT = tray["filament_max_temp"] as? Int
                     return FilamentSlot(
                         id: id,
-                        material: material.isEmpty ? "—" : material,
+                        brand: brand,
+                        filamentType: type,
+                        material: material,
                         colorHex: hex,
                         status: st,
-                        isActive: id == activeTray
+                        minTemp: minT,
+                        maxTemp: maxT,
+                        isActive: id == (activeTray ?? -1)
                     )
                 }.sorted { $0.id < $1.id }
             }
         }
 
-        if !syncedControlsOnce && (status.nozzleTarget > 0 || status.bedTarget > 0) {
+        if !syncedControlsOnce && (status.nozzleTarget != nil || status.bedTarget != nil || status.modelFanPct != nil) {
             syncedControlsOnce = true
-            desiredNozzle = Int(round(status.nozzleTarget))
-            desiredBed = Int(round(status.bedTarget))
-            desiredModelFan = Double(status.modelFanPct)
-            desiredAuxFan = Double(status.auxFanPct)
-            desiredCaseFan = Double(status.caseFanPct)
-            if status.activeTrayId >= 0 { selectedSlot = status.activeTrayId }
+            if let nt = status.nozzleTarget { desiredNozzle = Int(round(nt)) }
+            if let bt = status.bedTarget { desiredBed = Int(round(bt)) }
+            if let mf = status.modelFanPct { desiredModelFan = Double(mf) }
+            if let af = status.auxFanPct { desiredAuxFan = Double(af) }
+            if let cf = status.caseFanPct { desiredCaseFan = Double(cf) }
+            if let active = status.activeTrayId, active >= 0 { selectedSlot = active }
         }
     }
 
     private func number(_ value: Any?) -> Double? {
         if let d = value as? Double { return d }
         if let i = value as? Int { return Double(i) }
+        return nil
+    }
+
+    private func int64(_ value: Any?) -> Int64? {
+        if let i = value as? Int64 { return i }
+        if let i = value as? Int { return Int64(i) }
+        if let d = value as? Double { return Int64(d) }
         return nil
     }
 }
@@ -820,22 +1062,55 @@ struct CameraCanvas: View {
             } else if camera.source == .cc2 {
                 DeveloperLogView(camera: camera)
             } else if camera.needsPassword {
-                VStack(spacing: 14) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 28, weight: .light))
-                        .foregroundColor(.secondary)
-                    Text("Camera Password")
-                        .font(.headline)
-                    SecureField("Password", text: $camera.manualPassword)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 220)
-                        .onSubmit { camera.submitManualPassword() }
-                    Button("Connect") { camera.submitManualPassword() }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.regular)
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "video.badge.checkmark")
+                            .font(.system(size: 26, weight: .medium))
+                            .foregroundColor(.accentColor)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("External Camera Sign In")
+                                .font(.system(size: 20, weight: .semibold))
+                            Text("\(camera.cameraHost) · user: \(camera.cameraUser)")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Camera Password")
+                            .font(.system(size: 14, weight: .medium))
+                        TextField("Enter camera password", text: $camera.manualPassword)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 16, design: .monospaced))
+                            .controlSize(.large)
+                            .onSubmit { camera.submitManualPassword() }
+                    }
+
+                    if let err = camera.errorMessage {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundColor(.orange)
+                            Text(err)
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    HStack {
+                        Spacer()
+                        Button("Connect Camera") { camera.submitManualPassword() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .disabled(camera.manualPassword.isEmpty)
+                    }
                 }
                 .padding(28)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .frame(width: 440)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
             } else {
                 VStack(spacing: 10) {
                     ProgressView()
@@ -1011,10 +1286,11 @@ struct QuietIconButton: View {
 struct InspectorView: View {
     @ObservedObject var printer: PrinterViewModel
     @Binding var selectedTab: InspectorTab
+    @State private var showMCPPopover = false
 
     private var stateColor: Color {
         if !printer.status.isOnline { return .red }
-        switch printer.status.state.lowercased() {
+        switch (printer.status.state ?? "").lowercased() {
         case "printing": return .green
         case "paused": return .orange
         default: return .secondary
@@ -1038,13 +1314,13 @@ struct InspectorView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(printer.status.printerName)
+                            Text(printer.status.printerName ?? "Centauri Carbon 2")
                                 .font(.system(size: 17, weight: .semibold))
                             HStack(spacing: 6) {
                                 Circle()
                                     .fill(stateColor)
                                     .frame(width: 6, height: 6)
-                                Text("\(printer.status.displayState) · Centauri Carbon 2")
+                                Text("\(printer.status.displayState) · \(printer.status.modelName ?? "Elegoo Centauri Carbon 2")")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
                             }
@@ -1052,7 +1328,7 @@ struct InspectorView: View {
 
                         Spacer()
 
-                        Button(action: { printer.showConnectionPopover.toggle() }) {
+                        Button(action: { printer.showConnectionPopover = true }) {
                             Image(systemName: printer.mqttConnected ? "wifi" : "wifi.slash")
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundColor(printer.mqttConnected ? .green : .secondary)
@@ -1061,8 +1337,8 @@ struct InspectorView: View {
                         }
                         .buttonStyle(.plain)
                         .help("Printer LAN Connection")
-                        .popover(isPresented: $printer.showConnectionPopover, arrowEdge: .bottom) {
-                            LANPopover(printer: printer)
+                        .sheet(isPresented: $printer.showConnectionPopover) {
+                            LANConnectionSheet(printer: printer)
                         }
                     }
 
@@ -1084,6 +1360,10 @@ struct InspectorView: View {
                 // Content
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 22) {
+                        if !printer.isPrinterConnected {
+                            MinimalLANNotice(printer: printer)
+                        }
+
                         if let fb = printer.controlFeedback {
                             HStack(spacing: 6) {
                                 Image(systemName: fb.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
@@ -1110,11 +1390,13 @@ struct InspectorView: View {
 
                         switch selectedTab {
                         case .status:
-                            MinimalStatusTab(printer: printer)
+                            MinimalStatusTab(printer: printer, selectedTab: $selectedTab)
+                        case .filament:
+                            MinimalFilamentTab(printer: printer)
                         case .controls:
                             MinimalControlsTab(printer: printer)
-                        case .upload:
-                            MinimalUploadTab(printer: printer)
+                        case .files:
+                            MinimalFilesTab(printer: printer)
                         }
                     }
                     .padding(.horizontal, 20)
@@ -1124,12 +1406,22 @@ struct InspectorView: View {
                 Divider().opacity(0.35)
 
                 // Quiet Footer
-                HStack {
+                HStack(spacing: 12) {
                     Text(footerSync)
                         .font(.caption2)
                         .monospacedDigit()
                         .foregroundColor(.secondary)
                     Spacer()
+                    Button("MCP") {
+                        showMCPPopover.toggle()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.weight(.medium))
+                    .foregroundColor(.secondary)
+                    .help("MCP Server Configuration for AI Assistants")
+                    .popover(isPresented: $showMCPPopover, arrowEdge: .top) {
+                        MCPConfigPopover()
+                    }
                     Button("ElegooSlicer") {
                         printer.openElegooSlicer()
                     }
@@ -1148,35 +1440,92 @@ struct InspectorView: View {
 
 struct MinimalStatusTab: View {
     @ObservedObject var printer: PrinterViewModel
+    @Binding var selectedTab: InspectorTab
     @State private var confirmStop = false
 
     private var etaText: String {
-        guard printer.status.remainingTimeSec > 0 else { return "—" }
-        let eta = printer.now.addingTimeInterval(TimeInterval(printer.status.remainingTimeSec))
+        guard printer.status.hasLiveTelemetry, let rem = printer.status.remainingTimeSec, rem > 0 else { return "N/A" }
+        let eta = printer.now.addingTimeInterval(TimeInterval(rem))
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
         return f.string(from: eta)
+    }
+
+    private var jobTitleText: String {
+        guard printer.status.hasLiveTelemetry else { return "N/A" }
+        if let fn = printer.status.filename, !fn.isEmpty { return fn }
+        return "No active job"
+    }
+
+    private var progressText: String {
+        guard printer.status.hasLiveTelemetry, let p = printer.status.progress else { return "N/A" }
+        return "\(p)%"
+    }
+
+    private var remainingText: String {
+        guard printer.status.hasLiveTelemetry, let rem = printer.status.remainingTimeSec, rem > 0 else { return "N/A" }
+        return "~\(formatDuration(rem)) left"
+    }
+
+    private var layerText: String {
+        guard printer.status.hasLiveTelemetry, let cur = printer.status.currentLayer else { return "N/A" }
+        if let tot = printer.status.totalLayer, tot > 0 {
+            return "\(cur) / \(tot)"
+        }
+        return "\(cur)"
+    }
+
+    private var elapsedText: String {
+        guard printer.status.hasLiveTelemetry, let dur = printer.status.printDurationSec else { return "N/A" }
+        return formatDuration(dur)
+    }
+
+    private var positionText: String {
+        guard printer.status.hasLiveTelemetry,
+              let x = printer.status.posX,
+              let y = printer.status.posY,
+              let z = printer.status.posZ else { return "N/A" }
+        return String(format: "X %.1f  Y %.1f  Z %.2f", x, y, z)
+    }
+
+    private var fansText: String {
+        guard printer.status.hasLiveTelemetry,
+              let m = printer.status.modelFanPct,
+              let a = printer.status.auxFanPct,
+              let c = printer.status.caseFanPct else { return "N/A" }
+        return "Model \(m)% · Aux \(a)% · Case \(c)%"
+    }
+
+    private var storageText: String {
+        guard printer.status.hasLiveTelemetry,
+              let free = printer.status.diskFreeBytes,
+              let total = printer.status.diskTotalBytes, total > 0 else { return "N/A" }
+        let fmt = ByteCountFormatter()
+        fmt.countStyle = .file
+        return "\(fmt.string(fromByteCount: free)) free / \(fmt.string(fromByteCount: total))"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             // Hero Progress Section
             VStack(alignment: .leading, spacing: 14) {
-                Text(printer.status.filename.isEmpty ? "No active job" : printer.status.filename)
+                Text(jobTitleText)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(.secondary)
                     .lineLimit(2)
                     .truncationMode(.middle)
-                    .help(printer.status.filename)
+                    .help(printer.status.filename ?? "")
 
                 HStack(alignment: .firstTextBaseline) {
-                    Text("\(printer.status.progress)%")
+                    Text(progressText)
                         .font(.system(size: 44, weight: .semibold, design: .rounded))
+                        .foregroundColor(printer.status.hasLiveTelemetry ? .primary : .secondary)
                         .monospacedDigit()
                     Spacer()
                     VStack(alignment: .trailing, spacing: 2) {
-                        Text(printer.status.remainingTimeSec > 0 ? "~\(formatDuration(printer.status.remainingTimeSec)) left" : "—")
+                        Text(remainingText)
                             .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(printer.status.hasLiveTelemetry ? .primary : .secondary)
                             .monospacedDigit()
                         Text("ETA \(etaText)")
                             .font(.caption)
@@ -1187,40 +1536,41 @@ struct MinimalStatusTab: View {
 
                 // Clean thin progress bar
                 GeometryReader { geo in
-                    let pct = min(1.0, max(0.0, Double(printer.status.progress) / 100.0))
+                    let pct = printer.status.hasLiveTelemetry
+                        ? min(1.0, max(0.0, Double(printer.status.progress ?? 0) / 100.0))
+                        : 0.0
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.primary.opacity(0.10))
-                        Capsule()
-                            .fill(Color.accentColor)
-                            .frame(width: max(4, geo.size.width * pct))
+                        if pct > 0 {
+                            Capsule()
+                                .fill(Color.accentColor)
+                                .frame(width: max(4, geo.size.width * pct))
+                        }
                     }
                 }
                 .frame(height: 5)
 
-                // Key Metrics Row (no inner box)
+                // Key Metrics Row (live-only, N/A when unavailable)
                 HStack {
-                    StatColumn(
-                        label: "Layer",
-                        value: printer.status.totalLayer > 0
-                            ? "\(printer.status.currentLayer) / \(printer.status.totalLayer)"
-                            : "\(printer.status.currentLayer)"
-                    )
+                    StatColumn(label: "Layer", value: layerText)
                     Spacer()
-                    StatColumn(label: "Elapsed", value: formatDuration(printer.status.printDurationSec))
+                    StatColumn(label: "Elapsed", value: elapsedText)
                     Spacer()
-                    StatColumn(label: "Speed", value: printer.status.speedModeLabel, alignment: .trailing)
+                    StatColumn(label: "Speed", value: printer.status.hasLiveTelemetry ? printer.status.speedModeLabel : "N/A", alignment: .trailing)
                 }
                 .padding(.top, 2)
 
                 // Clean Native Action Buttons
                 HStack(spacing: 10) {
-                    if printer.status.state.lowercased() == "paused" {
+                    if (printer.status.state ?? "").lowercased() == "paused" {
                         Button(action: { printer.resumePrint() }) {
                             Label("Resume", systemImage: "play.fill")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+                        .disabled(!printer.hasActiveJob)
+                        .help(printer.isPrinterConnected ? (printer.hasActiveJob ? "Resume print" : "No active print job") : "Printer is offline")
                     } else {
                         Button(action: { printer.pausePrint() }) {
                             Label("Pause", systemImage: "pause.fill")
@@ -1228,19 +1578,26 @@ struct MinimalStatusTab: View {
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.large)
+                        .disabled(!printer.hasActiveJob)
+                        .help(printer.isPrinterConnected ? (printer.hasActiveJob ? "Pause print" : "No active print job") : "Printer is offline")
                     }
 
-                    Button(role: .destructive, action: { confirmStop = true }) {
+                    Button(role: .destructive, action: {
+                        guard printer.hasActiveJob else { return }
+                        confirmStop = true
+                    }) {
                         Label("Stop", systemImage: "stop.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
+                    .disabled(!printer.hasActiveJob)
+                    .help(printer.isPrinterConnected ? (printer.hasActiveJob ? "Stop active print" : "No active print job") : "Printer is offline")
                     .alert("Stop current print?", isPresented: $confirmStop) {
                         Button("Cancel", role: .cancel) {}
                         Button("Stop Print", role: .destructive) { printer.stopPrint() }
                     } message: {
-                        Text("This will cancel the active print job on \(printer.status.printerName).")
+                        Text("This will cancel the active print job on \(printer.status.printerName ?? "Centauri Carbon 2").")
                     }
                 }
                 .padding(.top, 2)
@@ -1248,7 +1605,7 @@ struct MinimalStatusTab: View {
 
             Divider().opacity(0.28)
 
-            // Temperatures (3 clean typographic columns, no boxes)
+            // Temperatures (live-only, N/A when offline)
             VStack(alignment: .leading, spacing: 10) {
                 Text("TEMPERATURES")
                     .font(.system(size: 10, weight: .semibold))
@@ -1256,17 +1613,30 @@ struct MinimalStatusTab: View {
                     .foregroundColor(.secondary)
 
                 HStack(alignment: .top) {
-                    MinimalTemp(label: "Nozzle", current: Int(round(printer.status.nozzleTemp)), target: Int(round(printer.status.nozzleTarget)))
+                    MinimalTemp(
+                        label: "Nozzle",
+                        current: printer.status.hasLiveTelemetry ? printer.status.nozzleTemp.map { Int(round($0)) } : nil,
+                        target: printer.status.hasLiveTelemetry ? printer.status.nozzleTarget.map { Int(round($0)) } : nil
+                    )
                     Spacer()
-                    MinimalTemp(label: "Bed", current: Int(round(printer.status.bedTemp)), target: Int(round(printer.status.bedTarget)))
+                    MinimalTemp(
+                        label: "Bed",
+                        current: printer.status.hasLiveTelemetry ? printer.status.bedTemp.map { Int(round($0)) } : nil,
+                        target: printer.status.hasLiveTelemetry ? printer.status.bedTarget.map { Int(round($0)) } : nil
+                    )
                     Spacer()
-                    MinimalTemp(label: "Chamber", current: Int(round(printer.status.chamberTemp)), target: nil, alignment: .trailing)
+                    MinimalTemp(
+                        label: "Chamber",
+                        current: printer.status.hasLiveTelemetry ? printer.status.chamberTemp.map { Int(round($0)) } : nil,
+                        target: nil,
+                        alignment: .trailing
+                    )
                 }
             }
 
             Divider().opacity(0.28)
 
-            // Machine Telemetry (quiet key-value list)
+            // Machine Telemetry (live-only, N/A when unavailable)
             VStack(alignment: .leading, spacing: 10) {
                 Text("MACHINE")
                     .font(.system(size: 10, weight: .semibold))
@@ -1274,65 +1644,77 @@ struct MinimalStatusTab: View {
                     .foregroundColor(.secondary)
 
                 VStack(spacing: 9) {
-                    KeyValueRow(
-                        label: "Position",
-                        value: String(format: "X %.1f  Y %.1f  Z %.2f", printer.status.posX, printer.status.posY, printer.status.posZ)
-                    )
-                    KeyValueRow(
-                        label: "Fans",
-                        value: "Model \(printer.status.modelFanPct)% · Aux \(printer.status.auxFanPct)% · Case \(printer.status.caseFanPct)%"
-                    )
+                    KeyValueRow(label: "Position", value: positionText)
+                    KeyValueRow(label: "Fans", value: fansText)
+                    KeyValueRow(label: "Storage", value: storageText)
+                    if let fw = printer.status.firmwareVersion, printer.status.hasLiveTelemetry {
+                        KeyValueRow(label: "Firmware", value: fw)
+                    }
                     HStack {
                         Text("Overhead Light")
                             .font(.callout)
                             .foregroundColor(.secondary)
                         Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { printer.status.ledOn },
-                            set: { printer.toggleLight($0) }
-                        ))
-                        .toggleStyle(.switch)
-                        .controlSize(.small)
-                        .labelsHidden()
+                        if printer.status.hasLiveTelemetry, let ledOn = printer.status.ledOn {
+                            Toggle("", isOn: Binding(
+                                get: { ledOn },
+                                set: { printer.toggleLight($0) }
+                            ))
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .labelsHidden()
+                        } else {
+                            Text("N/A")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
                     }
                 }
             }
 
-            // CANVAS Filaments
-            if !printer.status.slots.isEmpty {
-                Divider().opacity(0.28)
+            Divider().opacity(0.28)
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("CANVAS")
+            // CANVAS 4-Slot Summary Strip
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("CANVAS (4 SLOTS)")
                         .font(.system(size: 10, weight: .semibold))
                         .tracking(0.8)
                         .foregroundColor(.secondary)
+                    Spacer()
+                    Button("Manage") { selectedTab = .filament }
+                        .buttonStyle(.plain)
+                        .font(.caption2.weight(.medium))
+                        .foregroundColor(.accentColor)
+                }
 
-                    HStack(spacing: 8) {
-                        ForEach(printer.status.slots) { slot in
-                            VStack(spacing: 4) {
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(colorFromHex(slot.colorHex))
-                                        .frame(width: 9, height: 9)
-                                    Text("A\(slot.id + 1)")
-                                        .font(.system(size: 12, weight: .semibold))
-                                }
-                                Text(slot.material)
-                                    .font(.caption2)
-                                    .foregroundColor(.secondary)
+                let byId = Dictionary(uniqueKeysWithValues: printer.status.slots.map { ($0.id, $0) })
+                HStack(spacing: 8) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        let slot = printer.status.hasLiveTelemetry ? byId[idx] : nil
+                        VStack(spacing: 4) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(slot.map { $0.isEmptySlot ? Color.gray.opacity(0.35) : colorFromHex($0.colorHex) } ?? Color.gray.opacity(0.28))
+                                    .frame(width: 9, height: 9)
+                                Text("A\(idx + 1)")
+                                    .font(.system(size: 12, weight: .semibold))
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(slot.isActive ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(slot.isActive ? Color.accentColor.opacity(0.75) : Color.clear, lineWidth: 1)
-                            )
+                            Text(slot?.shortLabel ?? "N/A")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill((slot?.isActive == true) ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke((slot?.isActive == true) ? Color.accentColor.opacity(0.75) : Color.clear, lineWidth: 1)
+                        )
+                        .onTapGesture { selectedTab = .filament }
                     }
                 }
             }
@@ -1340,26 +1722,89 @@ struct MinimalStatusTab: View {
     }
 }
 
-// MARK: - Controls Tab
+// MARK: - Controls Tab (All Elegoo Centauri Carbon 2 Hardware APIs)
 
 struct MinimalControlsTab: View {
     @ObservedObject var printer: PrinterViewModel
+    @State private var confirmEmergencyStop = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if !printer.mqttConnected {
-                MinimalLANNotice(printer: printer)
+            // Motion: Home & Jog (methods 1026 & 1027)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("MOTION & HOMING")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.8)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Picker("", selection: $printer.jogStepMM) {
+                        Text("1mm").tag(1.0)
+                        Text("10mm").tag(10.0)
+                        Text("50mm").tag(50.0)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 155)
+                }
+
+                HStack(spacing: 6) {
+                    Button("Home All") { printer.homeAxes("xyz") }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    Button("X") { printer.homeAxes("x") }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Button("Y") { printer.homeAxes("y") }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Button("Z") { printer.homeAxes("z") }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+
+                HStack(spacing: 8) {
+                    VStack(spacing: 4) {
+                        Button("Y+") { printer.moveAxis("y", distance: printer.jogStepMM) }
+                            .buttonStyle(.bordered).controlSize(.small).frame(width: 48)
+                        HStack(spacing: 4) {
+                            Button("X-") { printer.moveAxis("x", distance: -printer.jogStepMM) }
+                                .buttonStyle(.bordered).controlSize(.small).frame(width: 48)
+                            Button("X+") { printer.moveAxis("x", distance: printer.jogStepMM) }
+                                .buttonStyle(.bordered).controlSize(.small).frame(width: 48)
+                        }
+                        Button("Y-") { printer.moveAxis("y", distance: -printer.jogStepMM) }
+                            .buttonStyle(.bordered).controlSize(.small).frame(width: 48)
+                    }
+
+                    Spacer()
+
+                    VStack(spacing: 6) {
+                        Button("Z+") { printer.moveAxis("z", distance: printer.jogStepMM) }
+                            .buttonStyle(.bordered).controlSize(.small).frame(width: 56)
+                        Button("Z-") { printer.moveAxis("z", distance: -printer.jogStepMM) }
+                            .buttonStyle(.bordered).controlSize(.small).frame(width: 56)
+                    }
+                }
             }
 
-            // Speed
+            Divider().opacity(0.28)
+
+            // Speed (method 1031)
             VStack(alignment: .leading, spacing: 10) {
-                Text("PRINT SPEED")
-                    .font(.system(size: 10, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundColor(.secondary)
+                HStack {
+                    Text("PRINT SPEED")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.8)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text(printer.status.hasLiveTelemetry ? printer.status.speedModeLabel : "N/A")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
 
                 Picker("", selection: Binding(
-                    get: { printer.status.speedMode },
+                    get: { printer.status.speedMode ?? 1 },
                     set: { printer.setSpeedMode($0) }
                 )) {
                     Text("Silent").tag(0)
@@ -1373,7 +1818,7 @@ struct MinimalControlsTab: View {
 
             Divider().opacity(0.28)
 
-            // Temperatures
+            // Temperatures (method 1028)
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("TEMPERATURES")
@@ -1386,14 +1831,31 @@ struct MinimalControlsTab: View {
                         .font(.caption)
                         .foregroundColor(.accentColor)
                     Text("·").foregroundColor(.secondary)
+                    Button("PETG 240/75") { printer.applyTemperatures(nozzle: 240, bed: 75) }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundColor(.accentColor)
+                    Text("·").foregroundColor(.secondary)
                     Button("Off") { printer.applyTemperatures(nozzle: 0, bed: 0) }
                         .buttonStyle(.plain)
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
 
-                MinimalStepperRow(label: "Nozzle", live: Int(round(printer.status.nozzleTemp)), value: $printer.desiredNozzle, range: 0...320, step: 5)
-                MinimalStepperRow(label: "Bed", live: Int(round(printer.status.bedTemp)), value: $printer.desiredBed, range: 0...110, step: 5)
+                MinimalStepperRow(
+                    label: "Nozzle",
+                    live: printer.status.hasLiveTelemetry ? printer.status.nozzleTemp.map { Int(round($0)) } : nil,
+                    value: $printer.desiredNozzle,
+                    range: 0...320,
+                    step: 5
+                )
+                MinimalStepperRow(
+                    label: "Bed",
+                    live: printer.status.hasLiveTelemetry ? printer.status.bedTemp.map { Int(round($0)) } : nil,
+                    value: $printer.desiredBed,
+                    range: 0...110,
+                    step: 5
+                )
 
                 Button("Set Temperatures") { printer.applyTemperatures() }
                     .buttonStyle(.borderedProminent)
@@ -1403,16 +1865,16 @@ struct MinimalControlsTab: View {
 
             Divider().opacity(0.28)
 
-            // Fans
+            // Fans (method 1030)
             VStack(alignment: .leading, spacing: 12) {
                 Text("COOLING FANS")
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(0.8)
                     .foregroundColor(.secondary)
 
-                MinimalFanRow(label: "Model", value: $printer.desiredModelFan, livePct: printer.status.modelFanPct)
-                MinimalFanRow(label: "Aux", value: $printer.desiredAuxFan, livePct: printer.status.auxFanPct)
-                MinimalFanRow(label: "Case", value: $printer.desiredCaseFan, livePct: printer.status.caseFanPct)
+                MinimalFanRow(label: "Model", value: $printer.desiredModelFan, livePct: printer.status.hasLiveTelemetry ? printer.status.modelFanPct : nil)
+                MinimalFanRow(label: "Aux", value: $printer.desiredAuxFan, livePct: printer.status.hasLiveTelemetry ? printer.status.auxFanPct : nil)
+                MinimalFanRow(label: "Case", value: $printer.desiredCaseFan, livePct: printer.status.hasLiveTelemetry ? printer.status.caseFanPct : nil)
 
                 Button("Apply Fans") { printer.applyFans() }
                     .buttonStyle(.bordered)
@@ -1422,34 +1884,83 @@ struct MinimalControlsTab: View {
 
             Divider().opacity(0.28)
 
-            // Light
-            HStack {
-                Text("Overhead Light")
-                    .font(.callout)
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { printer.status.ledOn },
-                    set: { printer.toggleLight($0) }
-                ))
-                .toggleStyle(.switch)
-                .labelsHidden()
+            // Light & Webcam (methods 1029, 1042, 1054)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Overhead Light")
+                        .font(.callout)
+                    Spacer()
+                    if printer.status.hasLiveTelemetry, let ledOn = printer.status.ledOn {
+                        Toggle("", isOn: Binding(
+                            get: { ledOn },
+                            set: { printer.toggleLight($0) }
+                        ))
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                    } else {
+                        Text("N/A")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                HStack {
+                    Text("Internal Camera Stream")
+                        .font(.callout)
+                    Spacer()
+                    Button("Enable Stream") { printer.enableInternalWebcam(true) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+            }
+
+            Divider().opacity(0.28)
+
+            // Calibration & Safety (methods 1032, 1033, 1034, 1035, 1007)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("CALIBRATION & SAFETY")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundColor(.secondary)
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    Button("Auto Level") { printer.runCalibration(1032, label: "Auto Bed Leveling") }
+                        .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
+                    Button("Vibration Cal") { printer.runCalibration(1033, label: "Vibration Calibration") }
+                        .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
+                    Button("PID Tuning") { printer.runCalibration(1034, label: "PID Calibration") }
+                        .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
+                    Button("Self Check") { printer.runCalibration(1035, label: "Self Check") }
+                        .buttonStyle(.bordered).controlSize(.small).frame(maxWidth: .infinity)
+                }
+
+                Button(role: .destructive, action: { confirmEmergencyStop = true }) {
+                    Label("Emergency Stop", systemImage: "octagon.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .alert("Emergency Stop?", isPresented: $confirmEmergencyStop) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Emergency Stop", role: .destructive) { printer.emergencyStop() }
+                } message: {
+                    Text("This immediately aborts all motion and heaters on the Centauri Carbon 2.")
+                }
             }
         }
+        .disabled(!printer.isPrinterConnected)
+        .opacity(printer.isPrinterConnected ? 1.0 : 0.45)
     }
 }
 
-// MARK: - Upload Tab
+// MARK: - Files & Upload Tab (methods 1300, 1020, 1044, 1047, 1048)
 
-struct MinimalUploadTab: View {
+struct MinimalFilesTab: View {
     @ObservedObject var printer: PrinterViewModel
     @State private var isDropTargeted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if !printer.mqttConnected {
-                MinimalLANNotice(printer: printer)
-            }
-
             // Clean Dropzone
             VStack(spacing: 10) {
                 if let url = printer.selectedGcodeURL {
@@ -1489,7 +2000,7 @@ struct MinimalUploadTab: View {
                             .controlSize(.small)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 24)
+                    .padding(.vertical, 20)
                     .background(
                         RoundedRectangle(cornerRadius: 12)
                             .strokeBorder(
@@ -1500,7 +2011,7 @@ struct MinimalUploadTab: View {
                 }
             }
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-                guard let provider = providers.first else { return false }
+                guard printer.isPrinterConnected, let provider = providers.first else { return false }
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url, url.pathExtension.lowercased() == "gcode" else { return }
                     Task { @MainActor in printer.setSelectedFile(url) }
@@ -1508,17 +2019,15 @@ struct MinimalUploadTab: View {
                 return true
             }
 
-            Divider().opacity(0.28)
-
             // Print Options
             VStack(alignment: .leading, spacing: 14) {
-                Text("OPTIONS")
+                Text("PRINT OPTIONS")
                     .font(.system(size: 10, weight: .semibold))
                     .tracking(0.8)
                     .foregroundColor(.secondary)
 
                 HStack {
-                    Text("Filament Slot")
+                    Text("CANVAS Slot")
                         .font(.callout)
                     Spacer()
                     Picker("", selection: $printer.selectedSlot) {
@@ -1565,63 +2074,226 @@ struct MinimalUploadTab: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
-            .disabled(printer.selectedGcodeURL == nil || printer.isUploading)
+            .disabled(!printer.isPrinterConnected || printer.selectedGcodeURL == nil || printer.isUploading)
+            .help(printer.isPrinterConnected ? "Upload selected G-code file to printer" : "Printer is offline")
 
             if let st = printer.uploadStatus {
                 Text(st.text)
                     .font(.caption)
                     .foregroundColor(st.isError ? .red : .secondary)
             }
+
+            Divider().opacity(0.28)
+
+            // On-Printer Local Files (methods 1044, 1020, 1047)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("PRINTER STORAGE")
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.8)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button(action: { printer.refreshLocalFiles() }) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(.secondary)
+                    .help("Refresh printer file list")
+                }
+
+                if printer.isLoadingFiles {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading files...").font(.caption).foregroundColor(.secondary)
+                    }
+                } else if printer.localFiles.isEmpty {
+                    Text(printer.isPrinterConnected ? "Click refresh to load printer files." : "N/A")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(printer.localFiles) { item in
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc.text")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Text(item.name)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer()
+                                Button("Print") { printer.startLocalFile(item.name) }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                Button(role: .destructive, action: { printer.deleteLocalFile(item.name) }) {
+                                    Image(systemName: "trash")
+                                        .font(.caption2)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundColor(.secondary)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+        }
+        .disabled(!printer.isPrinterConnected)
+        .opacity(printer.isPrinterConnected ? 1.0 : 0.45)
+        .onAppear {
+            if printer.isPrinterConnected && printer.localFiles.isEmpty {
+                printer.refreshLocalFiles()
+            }
         }
     }
 }
 
-// MARK: - LAN Connection Popover
+// MARK: - LAN Connection Sheet (Spacious, High-Readability)
 
-struct LANPopover: View {
+struct LANConnectionSheet: View {
     @ObservedObject var printer: PrinterViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("LAN Connection")
-                .font(.headline)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Printer IP").font(.caption).foregroundColor(.secondary)
-                TextField("192.168.99.95", text: $printer.printerIP)
-                    .textFieldStyle(.roundedBorder)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Serial Number").font(.caption).foregroundColor(.secondary)
-                TextField("F01GKDF6UJJH577", text: $printer.printerSN)
-                    .textFieldStyle(.roundedBorder)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Access Code").font(.caption).foregroundColor(.secondary)
-                SecureField("From printer Settings → Network", text: $printer.accessCode)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { printer.connectLAN() }
-            }
-
-            if let msg = printer.mqttMessage {
-                Text(msg)
-                    .font(.caption)
+        VStack(alignment: .leading, spacing: 20) {
+            // Header
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: printer.mqttConnected ? "wifi" : "wifi.slash")
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundColor(printer.mqttConnected ? .green : .orange)
+                    .frame(width: 44, height: 44)
+                    .background((printer.mqttConnected ? Color.green : Color.orange).opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Printer LAN Connection")
+                        .font(.system(size: 21, weight: .semibold))
+                    Text("Elegoo Centauri Carbon 2 · Local MQTT (Port 1883)")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                }
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(printer.mqttConnected ? Color.green : Color.red)
+                        .frame(width: 8, height: 8)
+                    Text(printer.mqttConnected ? "Connected" : "Offline")
+                        .font(.system(size: 13, weight: .medium))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.07), in: Capsule())
             }
 
-            HStack {
-                if printer.mqttConnected {
-                    Button("Disconnect") { printer.disconnectLAN() }
+            // Helpful guidance banner
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: 15))
+                    .foregroundColor(.accentColor)
+                    .padding(.top, 1)
+                Text("On your Centauri Carbon 2 touchscreen, open **Settings → Network → LAN Only Mode** to view the IP address, Serial Number, and Access Code.")
+                    .font(.system(size: 13))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
+
+            // Fields
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Printer IP Address")
+                        .font(.system(size: 14, weight: .medium))
+                    TextField("192.168.99.95", text: $printer.printerIP)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 16, design: .monospaced))
+                        .controlSize(.large)
                 }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Serial Number")
+                        .font(.system(size: 14, weight: .medium))
+                    TextField("F01GKDF6UJJH577", text: $printer.printerSN)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 16, design: .monospaced))
+                        .controlSize(.large)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("LAN Access Code")
+                            .font(.system(size: 14, weight: .medium))
+                        Spacer()
+                        Text("Visible while typing")
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                    }
+                    TextField("Enter Access Code from printer screen", text: $printer.accessCode)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 18, weight: .medium, design: .monospaced))
+                        .controlSize(.large)
+                        .onSubmit { printer.connectLAN() }
+                }
+            }
+
+            if let msg = printer.mqttMessage, !msg.isEmpty {
+                HStack(spacing: 8) {
+                    if printer.isConnecting {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: printer.mqttConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 15))
+                            .foregroundColor(printer.mqttConnected ? .green : .orange)
+                    }
+                    Text(msg)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(printer.mqttConnected ? .green : .orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background((printer.mqttConnected ? Color.green : Color.orange).opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            Divider().opacity(0.35)
+
+            // Action Buttons
+            HStack(spacing: 12) {
+                Button("Close") {
+                    printer.showConnectionPopover = false
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .keyboardShortcut(.cancelAction)
+
+                if printer.mqttConnected || printer.isConnecting {
+                    Button(printer.isConnecting ? "Cancel" : "Disconnect", role: .destructive) {
+                        printer.disconnectLAN()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                }
+
                 Spacer()
-                Button(printer.mqttConnected ? "Reconnect" : "Connect") {
-                    printer.connectLAN()
+
+                Button(action: { printer.connectLAN() }) {
+                    Label(printer.mqttConnected ? "Reconnect" : "Connect to Printer", systemImage: "arrow.right.circle.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .padding(.horizontal, 6)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(printer.printerIP.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(16)
-        .frame(width: 280)
+        .padding(26)
+        .frame(width: 520)
     }
 }
 
@@ -1646,7 +2318,7 @@ struct StatColumn: View {
 
 struct MinimalTemp: View {
     let label: String
-    let current: Int
+    let current: Int?
     let target: Int?
     var alignment: HorizontalAlignment = .leading
 
@@ -1655,20 +2327,26 @@ struct MinimalTemp: View {
             Text(label)
                 .font(.caption)
                 .foregroundColor(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text("\(current)°")
-                    .font(.system(size: 22, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                if let target {
-                    Text("/ \(target)°")
-                        .font(.caption)
+            if let current {
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text("\(current)°")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
                         .monospacedDigit()
-                        .foregroundColor(.secondary)
-                } else {
-                    Text("C")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    if let target {
+                        Text("/ \(target)°")
+                            .font(.caption)
+                            .monospacedDigit()
+                            .foregroundColor(.secondary)
+                    } else {
+                        Text("C")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
+            } else {
+                Text("N/A")
+                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .foregroundColor(.secondary)
             }
         }
     }
@@ -1693,7 +2371,7 @@ struct KeyValueRow: View {
 
 struct MinimalStepperRow: View {
     let label: String
-    let live: Int
+    let live: Int?
     @Binding var value: Int
     let range: ClosedRange<Int>
     let step: Int
@@ -1702,7 +2380,7 @@ struct MinimalStepperRow: View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text(label).font(.callout)
-                Text("Now \(live)°C").font(.caption2).monospacedDigit().foregroundColor(.secondary)
+                Text(live.map { "Now \($0)°C" } ?? "Now N/A").font(.caption2).monospacedDigit().foregroundColor(.secondary)
             }
             Spacer()
             Stepper("\(value)°C", value: $value, in: range, step: step)
@@ -1715,14 +2393,14 @@ struct MinimalStepperRow: View {
 struct MinimalFanRow: View {
     let label: String
     @Binding var value: Double
-    let livePct: Int
+    let livePct: Int?
 
     var body: some View {
         VStack(spacing: 4) {
             HStack {
                 Text(label).font(.callout).foregroundColor(.secondary)
                 Spacer()
-                Text("\(Int(round(value)))%")
+                Text(livePct != nil ? "\(Int(round(value)))%" : "N/A")
                     .font(.callout.weight(.medium))
                     .monospacedDigit()
             }
@@ -1735,15 +2413,106 @@ struct MinimalLANNotice: View {
     @ObservedObject var printer: PrinterViewModel
 
     var body: some View {
-        HStack {
-            Text("Connect LAN to control printer.")
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.orange)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Printer Offline")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.primary)
+                Text("Connect over LAN to control the printer or manage prints.")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 6)
+
+            Button("Connect") { printer.showConnectionPopover = true }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.orange.opacity(0.28), lineWidth: 1)
+        )
+    }
+}
+
+struct MCPConfigPopover: View {
+    @State private var copied = false
+
+    private var executablePath: String {
+        Bundle.main.executablePath ?? "/Applications/3D Print.app/Contents/MacOS/3D Print"
+    }
+
+    private var configJSON: String {
+        """
+        {
+          "mcpServers": {
+            "3dprint": {
+              "command": "\(executablePath)",
+              "args": ["--mcp"]
+            }
+          }
+        }
+        """
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("MCP Server")
+                    .font(.headline)
+                Spacer()
+                Text("stdio")
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.16), in: Capsule())
+                    .foregroundColor(.accentColor)
+            }
+
+            Text("Add this configuration to Claude Desktop, Cursor, Antigravity, or any MCP-compatible AI client to monitor prints, capture camera snapshots, and print .gcode files.")
                 .font(.caption)
                 .foregroundColor(.secondary)
-            Spacer()
-            Button("Connect") { printer.showConnectionPopover = true }
-                .buttonStyle(.link)
-                .font(.caption.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(configJSON)
+                .font(.system(size: 10.5, design: .monospaced))
+                .textSelection(.enabled)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+
+            HStack {
+                if copied {
+                    Label("Copied", systemImage: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundColor(.green)
+                }
+                Spacer()
+                Button("Copy Config") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(configJSON, forType: .string)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        copied = false
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
         }
+        .padding(16)
+        .frame(width: 340)
     }
 }
 
@@ -1781,7 +2550,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.delegate = delegate
-app.run()
+if CommandLine.arguments.contains("--mcp") {
+    MCPServer().run()
+} else {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.run()
+}

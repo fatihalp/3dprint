@@ -95,6 +95,7 @@ final class CC2MQTTClient: @unchecked Sendable {
     private let queue = DispatchQueue(label: "local.filament.cc2mqtt")
     private var connection: NWConnection?
     private var pingTimer: DispatchSourceTimer?
+    private var connectTimer: DispatchSourceTimer?
     private var buffer = Data()
     private var nextPacketId: UInt16 = 1
     private var nextRpcId: Int = 1
@@ -104,7 +105,7 @@ final class CC2MQTTClient: @unchecked Sendable {
     private var serialNumber: String = ""
     private var username: String = "elegoo"
     private var accessCode: String = ""
-    private let clientId: String = "pm_\(UUID().uuidString.prefix(8).lowercased())"
+    private var clientId: String = "pm_\(UUID().uuidString.prefix(8).lowercased())"
 
     var onEvent: ((ConnectionEvent) -> Void)?
 
@@ -117,6 +118,7 @@ final class CC2MQTTClient: @unchecked Sendable {
             self.serialNumber = serialNumber
             self.username = username
             self.accessCode = accessCode
+            self.clientId = "pm_\(UUID().uuidString.prefix(8).lowercased())"
             self.buffer.removeAll()
 
             guard let nwPort = NWEndpoint.Port(rawValue: port) else {
@@ -127,8 +129,19 @@ final class CC2MQTTClient: @unchecked Sendable {
             let conn = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
             self.connection = conn
 
+            // Hard 6-second timeout so UI never locks up on "Connecting..."
+            let timeout = DispatchSource.makeTimerSource(queue: self.queue)
+            timeout.schedule(deadline: .now() + 6.0)
+            timeout.setEventHandler { [weak self] in
+                guard let self, self.connection === conn else { return }
+                self.disconnectLocked(notify: false)
+                self.onEvent?(.disconnected("Connection timed out (6s). Check Printer IP, Access Code, and LAN Only Mode."))
+            }
+            timeout.resume()
+            self.connectTimer = timeout
+
             conn.stateUpdateHandler = { [weak self] state in
-                guard let self else { return }
+                guard let self, self.connection === conn else { return }
                 switch state {
                 case .ready:
                     let pkt = MQTTCodec.makeConnect(
@@ -138,7 +151,10 @@ final class CC2MQTTClient: @unchecked Sendable {
                         keepAlive: 30
                     )
                     self.sendRaw(pkt)
-                    self.receiveLoop()
+                    self.receiveLoop(for: conn)
+                case .waiting(let err):
+                    self.disconnectLocked(notify: false)
+                    self.onEvent?(.disconnected("Printer unreachable: \(err.localizedDescription)"))
                 case .failed(let err):
                     self.disconnectLocked(notify: false)
                     self.onEvent?(.disconnected("Connection failed: \(err.localizedDescription)"))
@@ -175,11 +191,15 @@ final class CC2MQTTClient: @unchecked Sendable {
     }
 
     private func disconnectLocked(notify: Bool) {
+        connectTimer?.cancel()
+        connectTimer = nil
         pingTimer?.cancel()
         pingTimer = nil
         if let conn = connection {
             conn.stateUpdateHandler = nil
-            conn.cancel()
+            conn.send(content: MQTTCodec.makeDisconnect(), completion: .contentProcessed { _ in
+                conn.cancel()
+            })
         }
         connection = nil
         buffer.removeAll()
@@ -192,13 +212,14 @@ final class CC2MQTTClient: @unchecked Sendable {
         connection?.send(content: data, completion: .contentProcessed { _ in })
     }
 
-    private func receiveLoop() {
-        connection?.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
-            guard let self else { return }
+    private func receiveLoop(for conn: NWConnection) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+            guard let self, self.connection === conn else { return }
             if let data, !data.isEmpty {
                 self.buffer.append(data)
                 self.parseBuffer()
             }
+            guard self.connection === conn else { return }
             if let error {
                 self.disconnectLocked(notify: false)
                 self.onEvent?(.disconnected(error.localizedDescription))
@@ -206,10 +227,10 @@ final class CC2MQTTClient: @unchecked Sendable {
             }
             if isComplete {
                 self.disconnectLocked(notify: false)
-                self.onEvent?(.disconnected("Printer closed connection"))
+                self.onEvent?(.disconnected("Printer closed connection (check Access Code or max 2 LAN clients limit)."))
                 return
             }
-            self.receiveLoop()
+            self.receiveLoop(for: conn)
         }
     }
 
@@ -285,6 +306,8 @@ final class CC2MQTTClient: @unchecked Sendable {
     }
 
     private func onConnected() {
+        connectTimer?.cancel()
+        connectTimer = nil
         let topics: [String]
         if serialNumber.isEmpty {
             topics = ["elegoo/#"]
@@ -306,9 +329,12 @@ final class CC2MQTTClient: @unchecked Sendable {
             if let regData = try? JSONSerialization.data(withJSONObject: reg) {
                 sendRaw(MQTTCodec.makePublish(topic: "elegoo/\(serialNumber)/api_register", payload: regData))
             }
-            // Request full printer status shortly after registration completes
-            queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            // Request attributes, full status, CANVAS slots, and storage capacity after registration
+            queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.sendCommand(method: 1001, params: [:])
                 self?.sendCommand(method: 1002, params: [:])
+                self?.sendCommand(method: 2005, params: [:])
+                self?.sendCommand(method: 1048, params: [:])
             }
         }
 
