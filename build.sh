@@ -7,12 +7,17 @@ APP_NAME="3D Print"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
 CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
+RESOURCES="$CONTENTS/Resources"
 DMG_PATH="$BUILD_DIR/3D-Print.dmg"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application: VISIOSOFT TEKNOLOJI ANONIM SIRKETI (TJUL8932F9)}"
 NOTARY_PROFILE="${NOTARY_PROFILE-visiosoft-notary}"
 
 rm -rf "$APP_DIR" "$DMG_PATH"
-mkdir -p "$MACOS"
+mkdir -p "$MACOS" "$RESOURCES"
+
+if [[ -f "$DIR/assets/AppIcon.icns" ]]; then
+    cp "$DIR/assets/AppIcon.icns" "$RESOURCES/AppIcon.icns"
+fi
 
 cat > "$CONTENTS/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -26,9 +31,11 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key>
     <string>com.visiosoft.3dprint</string>
     <key>CFBundleVersion</key>
-    <string>1.7</string>
+    <string>1.8</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.7</string>
+    <string>1.8</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleExecutable</key>
     <string>3D Print</string>
     <key>CFBundlePackageType</key>
