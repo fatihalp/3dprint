@@ -15,9 +15,37 @@ struct MinimalFilamentTab: View {
         slotsByIndex[selectedSlotIndex]
     }
 
-    private var activeSlot: FilamentSlot? {
-        guard let activeId = printer.status.activeTrayId, activeId >= 0 else { return nil }
-        return slotsByIndex[activeId]
+    private var isActivelyPrinting: Bool {
+        (printer.status.state ?? "").lowercased() == "printing"
+    }
+
+    private var canLoadSelected: Bool {
+        guard printer.isPrinterConnected, !isActivelyPrinting, let slot = selectedSlot else { return false }
+        return !slot.isActive && !slot.isEmptySlot && slot.status != 0
+    }
+
+    private var canUnloadSelected: Bool {
+        guard printer.isPrinterConnected, !isActivelyPrinting, let slot = selectedSlot else { return false }
+        return slot.isActive
+    }
+
+    private var actionHintText: String {
+        if !printer.isPrinterConnected {
+            return "Connect to the printer to manage CANVAS filament slots."
+        }
+        if isActivelyPrinting {
+            return "Load and Unload are unavailable while a print is in progress."
+        }
+        guard let slot = selectedSlot else {
+            return "Slot \(selectedSlotIndex + 1) status is unavailable (N/A)."
+        }
+        if slot.isActive {
+            return "Slot \(selectedSlotIndex + 1) (A\(selectedSlotIndex + 1)) is already loaded. Use Unload to retract it."
+        }
+        if slot.isEmptySlot || slot.status == 0 {
+            return "Slot \(selectedSlotIndex + 1) (A\(selectedSlotIndex + 1)) is empty."
+        }
+        return "Slot \(selectedSlotIndex + 1) (A\(selectedSlotIndex + 1)) is on standby. Click Load to feed it."
     }
 
     private func slotColor(_ index: Int) -> Color {
@@ -74,7 +102,7 @@ struct MinimalFilamentTab: View {
                                 .frame(width: 9, height: 9)
                             Text(slot.displayName)
                                 .font(.caption.weight(.medium))
-                                .foregroundColor(.secondary)
+                                .foregroundColor(.primary)
                         }
                     } else {
                         Text("N/A")
@@ -83,28 +111,37 @@ struct MinimalFilamentTab: View {
                     }
                 }
 
-                if printer.isPrinterConnected, let slot = selectedSlot, !slot.isEmptySlot {
-                    HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    if printer.isPrinterConnected, let slot = selectedSlot {
+                        Text(slot.statusLabel)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(slot.statusColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(slot.statusColor.opacity(0.16), in: Capsule())
+
                         if !slot.brand.isEmpty {
                             Text(slot.brand)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
                         }
                         if let minT = slot.minTemp, let maxT = slot.maxTemp {
                             Text("\(minT)–\(maxT)°C")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
                         }
-                        if slot.isActive {
-                            Text("Loaded")
-                                .foregroundColor(.green)
-                                .fontWeight(.semibold)
-                        }
+                    } else {
+                        Text("Status: N/A")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
                     }
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                    Spacer()
                 }
             }
             .padding(10)
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9))
 
-            // Load / Unload / Edit Action Row
+            // Load / Unload / Edit Action Row (strict state guards)
             HStack(spacing: 8) {
                 Button(action: { printer.loadCanvasSlot(selectedSlotIndex) }) {
                     Text("Load")
@@ -112,6 +149,8 @@ struct MinimalFilamentTab: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
+                .disabled(!canLoadSelected)
+                .help(canLoadSelected ? "Load Slot \(selectedSlotIndex + 1) into toolhead" : actionHintText)
 
                 Button(action: { printer.unloadCanvasSlot(selectedSlotIndex) }) {
                     Text("Unload")
@@ -119,6 +158,8 @@ struct MinimalFilamentTab: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
+                .disabled(!canUnloadSelected)
+                .help(canUnloadSelected ? "Unload Slot \(selectedSlotIndex + 1) from toolhead" : actionHintText)
 
                 Button(action: { showEditor = true }) {
                     Text("Edit")
@@ -136,9 +177,64 @@ struct MinimalFilamentTab: View {
                 }
             }
 
-            Text("Note: Select a slot (1–4) before clicking Load, Unload, or Edit.")
+            Text(actionHintText)
                 .font(.caption2)
                 .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider().opacity(0.28)
+
+            // All 4 Slots Status Overview
+            VStack(alignment: .leading, spacing: 8) {
+                Text("ALL SLOTS STATUS")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundColor(.secondary)
+
+                VStack(spacing: 6) {
+                    ForEach(0..<4, id: \.self) { idx in
+                        let slot = printer.isPrinterConnected ? slotsByIndex[idx] : nil
+                        let isSelected = selectedSlotIndex == idx
+                        Button(action: { selectedSlotIndex = idx }) {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(slot.map { $0.isEmptySlot ? Color.gray.opacity(0.35) : colorFromHex($0.colorHex) } ?? Color.gray.opacity(0.3))
+                                    .frame(width: 10, height: 10)
+                                Text("A\(idx + 1)")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(width: 22, alignment: .leading)
+                                Text(slot?.displayName ?? "N/A")
+                                    .font(.caption)
+                                    .foregroundColor(.primary)
+                                if let br = slot?.brand, !br.isEmpty {
+                                    Text("· \(br)")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Text(slot?.statusLabel ?? "N/A")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(slot?.statusColor ?? .secondary)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background((slot?.statusColor ?? .secondary).opacity(0.14), in: Capsule())
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7)
+                                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.035))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7)
+                                    .stroke(isSelected ? Color.accentColor.opacity(0.6) : Color.clear, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
 
             Divider().opacity(0.28)
 

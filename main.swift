@@ -308,6 +308,19 @@ struct FilamentSlot: Identifiable, Equatable {
         if isEmptySlot { return "Empty" }
         return !material.isEmpty ? material : (filamentType.isEmpty ? "Unknown" : filamentType)
     }
+
+    var statusLabel: String {
+        if isActive { return "Loaded" }
+        if isEmptySlot { return "Empty" }
+        if status == 0 { return "Empty" }
+        return "Standby"
+    }
+
+    var statusColor: Color {
+        if isActive { return .green }
+        if isEmptySlot || status == 0 { return .secondary }
+        return .blue
+    }
 }
 
 struct PrinterFileItem: Identifiable, Equatable {

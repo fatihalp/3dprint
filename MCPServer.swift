@@ -601,12 +601,34 @@ final class MCPPrinterBridge: @unchecked Sendable {
             guard let s = slot, (0...3).contains(s) else {
                 return (false, "Specify slot 0..3 (A1..A4) to load.")
             }
+            _ = getStatus(refresh: true)
+            lock.lock()
+            let curState = snapshot.displayState
+            let activeId = snapshot.activeTrayId
+            lock.unlock()
+            if curState == "printing" {
+                return (false, "Cannot load filament while a print is in progress.")
+            }
+            if activeId == s {
+                return (false, "Slot \(s + 1) (A\(s + 1)) is already loaded.")
+            }
             mqtt.sendCommand(method: 2001, params: ["canvas_id": 0, "tray_id": s])
             return (true, "Sent CANVAS load filament command for Slot \(s + 1) (A\(s + 1)).")
 
         case "unload":
             guard let s = slot, (0...3).contains(s) else {
                 return (false, "Specify slot 0..3 (A1..A4) to unload.")
+            }
+            _ = getStatus(refresh: true)
+            lock.lock()
+            let curState = snapshot.displayState
+            let activeId = snapshot.activeTrayId
+            lock.unlock()
+            if curState == "printing" {
+                return (false, "Cannot unload filament while a print is in progress.")
+            }
+            if let activeId, activeId != s {
+                return (false, "Slot \(s + 1) (A\(s + 1)) is not currently loaded (active slot: \(activeId >= 0 ? "A\(activeId + 1)" : "none")).")
             }
             mqtt.sendCommand(method: 2002, params: ["canvas_id": 0, "tray_id": s])
             return (true, "Sent CANVAS unload filament command for Slot \(s + 1) (A\(s + 1)).")
