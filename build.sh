@@ -31,9 +31,9 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key>
     <string>com.visiosoft.3dprint</string>
     <key>CFBundleVersion</key>
-    <string>1.8</string>
+    <string>1.9</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.8</string>
+    <string>1.9</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleExecutable</key>

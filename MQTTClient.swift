@@ -98,7 +98,9 @@ final class CC2MQTTClient: @unchecked Sendable {
     private let idLock = NSLock()
     private var connection: NWConnection?
     private var pingTimer: DispatchSourceTimer?
+    private var appHeartbeatTimer: DispatchSourceTimer?
     private var connectTimer: DispatchSourceTimer?
+    private var missedPongs: Int = 0
     private var buffer = Data()
     private var nextPacketId: UInt16 = 1
     private var nextRpcId: Int = 1
@@ -208,6 +210,9 @@ final class CC2MQTTClient: @unchecked Sendable {
         connectTimer = nil
         pingTimer?.cancel()
         pingTimer = nil
+        appHeartbeatTimer?.cancel()
+        appHeartbeatTimer = nil
+        missedPongs = 0
         if let conn = connection {
             conn.stateUpdateHandler = nil
             conn.send(content: MQTTCodec.makeDisconnect(), completion: .contentProcessed { _ in
@@ -315,6 +320,10 @@ final class CC2MQTTClient: @unchecked Sendable {
             let payloadText = String(data: payload, encoding: .utf8) ?? "<binary \(payload.count)B>"
             onEvent?(.rawTraffic(direction: "RX", topic: topic, payloadText: payloadText))
 
+            if !serialNumber.isEmpty && topic == "elegoo/\(serialNumber)/\(clientId)/api_response" {
+                missedPongs = 0
+            }
+
             if topic.hasSuffix("/register_response") && topic == "elegoo/\(serialNumber)/\(registerRequestId)/register_response" {
                 if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] {
                     let errStr = (obj["error"] as? String)?.lowercased()
@@ -379,6 +388,42 @@ final class CC2MQTTClient: @unchecked Sendable {
         }
         timer.resume()
         pingTimer = timer
+
+        // Application-level CC2 session heartbeat ({"type":"PING"} -> {"type":"PONG"})
+        // Required by Elegoo Centauri Carbon 2 firmware so api_register session never expires!
+        appHeartbeatTimer?.cancel()
+        missedPongs = 0
+        if !serialNumber.isEmpty {
+            let hb = DispatchSource.makeTimerSource(queue: queue)
+            hb.schedule(deadline: .now() + 15, repeating: 15)
+            hb.setEventHandler { [weak self] in
+                guard let self, self.connection != nil, !self.serialNumber.isEmpty else { return }
+                self.missedPongs += 1
+                if self.missedPongs >= 2 {
+                    // Re-register session automatically if PONG was missed
+                    self.missedPongs = 0
+                    self.registerRequestId = UUID().uuidString
+                    let pid = self.nextPacketId
+                    self.nextPacketId &+= 1
+                    self.sendRaw(MQTTCodec.makeSubscribe(packetId: pid, topics: [
+                        "elegoo/\(self.serialNumber)/\(self.registerRequestId)/register_response"
+                    ]))
+                    let reg: [String: Any] = ["client_id": self.clientId, "request_id": self.registerRequestId]
+                    if let regData = try? JSONSerialization.data(withJSONObject: reg, options: [.sortedKeys]) {
+                        let regTopic = "elegoo/\(self.serialNumber)/api_register"
+                        self.sendRaw(MQTTCodec.makePublish(topic: regTopic, payload: regData))
+                        self.onEvent?(.rawTraffic(direction: "TX", topic: regTopic, payloadText: String(data: regData, encoding: .utf8) ?? "{}"))
+                    }
+                    return
+                }
+                let pingPayload = Data("{\"type\":\"PING\"}".utf8)
+                let pingTopic = "elegoo/\(self.serialNumber)/\(self.clientId)/api_request"
+                self.sendRaw(MQTTCodec.makePublish(topic: pingTopic, payload: pingPayload))
+                self.onEvent?(.rawTraffic(direction: "TX", topic: pingTopic, payloadText: "{\"type\":\"PING\"}"))
+            }
+            hb.resume()
+            appHeartbeatTimer = hb
+        }
 
         onEvent?(.connected)
     }
