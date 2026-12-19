@@ -407,14 +407,17 @@ struct FilamentSlot: Identifiable, Equatable {
     }
 
     var statusLabel: String {
-        if isActive { return "Loaded" }
-        if isEmptySlot { return "Empty" }
-        if status == 0 { return "Empty" }
+        if isActive || status == 3 || status == 4 { return "Loaded" }
+        if status == 999 { return "Error" }
+        if status == 1 || status == 2 { return "Preloaded" }
+        if isEmptySlot || status == 0 { return "Empty" }
         return "Standby"
     }
 
     var statusColor: Color {
-        if isActive { return .green }
+        if isActive || status == 3 || status == 4 { return .green }
+        if status == 999 { return .red }
+        if status == 1 || status == 2 { return .blue }
         if isEmptySlot || status == 0 { return .secondary }
         return .blue
     }
@@ -477,8 +480,42 @@ struct PrinterStatus {
         }
     }
 
+    /// Official Elegoo Centauri Carbon 2 PrinterStatus enum (from ElegooSlicer PrinterNetworkInfo.hpp)
+    static func machineStatusName(_ code: Int) -> String? {
+        switch code {
+        case 0: return "Idle"
+        case 1: return "Printing"
+        case 2: return "Paused"
+        case 3: return "Pausing"
+        case 4: return "Canceled"
+        case 5: return "Self-Checking"
+        case 6: return "Auto-Leveling"
+        case 7: return "PID Calibrating"
+        case 8: return "Resonance Testing"
+        case 9: return "Updating"
+        case 10: return "File Copying"
+        case 11: return "File Transferring"
+        case 12: return "Homing"
+        case 13: return "Preheating"
+        case 14: return "Filament Operating"
+        case 15: return "Extruder Operating"
+        case 16: return "Print Completed"
+        case 17: return "RFID Recognizing"
+        case 18: return "Video Composing"
+        case 19: return "Emergency Stop"
+        case 20: return "Power Loss Recovery"
+        case 21: return "Initializing"
+        case 998: return "Busy"
+        case 999: return "Error"
+        default: return nil
+        }
+    }
+
     var displayState: String {
         if !isOnline { return "Offline" }
+        if let code = machineStatusCode, code != 0, let official = Self.machineStatusName(code) {
+            return official
+        }
         guard let raw = state else { return hasLiveTelemetry ? "Idle" : "Connecting..." }
         switch raw.lowercased() {
         case "printing": return "Printing"
@@ -513,8 +550,16 @@ final class PrinterViewModel: ObservableObject {
     @Published var accessCode: String
     @Published var mqttConnected = false
     @Published var isConnecting = false
+    @Published var isRegistered: Bool? = nil
+    @Published var registrationMessage: String?
     @Published var mqttMessage: String?
     @Published var showConnectionPopover = false
+    @Published var showDeveloperConsole = false
+
+    // Developer console & real RPC tracking
+    @Published var commandHistory: [CommandRecord] = []
+    @Published var mqttTraffic: [MQTTLogEntry] = []
+    @Published var latestRawStatusJSON: String = ""
 
     // Control inputs (synced from live printer telemetry once connected)
     @Published var desiredNozzle: Int = 0
@@ -528,6 +573,9 @@ final class PrinterViewModel: ObservableObject {
     // File upload & on-printer files
     @Published var selectedGcodeURL: URL?
     @Published var selectedGcodeSize: String?
+    @Published var selectedGcodeThumbnail: NSImage?
+    @Published var activeJobThumbnail: NSImage?
+    private var requestedThumbnailForFile: String = ""
     @Published var autoBedLeveling: Bool = false
     @Published var selectedSlot: Int = 0
     @Published var startImmediately: Bool = true
@@ -595,9 +643,14 @@ final class PrinterViewModel: ObservableObject {
         mqtt.disconnect()
         isConnecting = false
         mqttConnected = false
+        isRegistered = nil
+        registrationMessage = nil
         syncedControlsOnce = false
         status = PrinterStatus()
         localFiles = []
+        latestRawStatusJSON = ""
+        activeJobThumbnail = nil
+        requestedThumbnailForFile = ""
         mqttMessage = "Disconnected"
     }
 
@@ -606,92 +659,98 @@ final class PrinterViewModel: ObservableObject {
         NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    // MARK: - Controls
+    // MARK: - Tracked RPC Controls (No Optimistic Fake Updates)
+
+    @discardableResult
+    func sendTrackedCommand(method: Int, params: [String: Any] = [:], label: String, refreshStatusOnSuccess: Bool = true) -> Int? {
+        guard requireMQTT() else { return nil }
+        let (id, json) = mqtt.sendCommand(method: method, params: params)
+        let record = CommandRecord(
+            id: id,
+            method: method,
+            label: label,
+            requestJSON: json,
+            sentAt: Date()
+        )
+        commandHistory.insert(record, at: 0)
+        if commandHistory.count > 100 { commandHistory.removeLast(commandHistory.count - 100) }
+        controlFeedback = ("Sending: \(label)...", false)
+
+        // 5-second timeout if printer never sends api_response for this id
+        Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let idx = self.commandHistory.firstIndex(where: { $0.id == id }),
+                  case .pending = self.commandHistory[idx].outcome else { return }
+            self.commandHistory[idx].outcome = .timedOut
+            let hint = (self.isRegistered == false)
+                ? " (Control session rejected — max 2 LAN clients)"
+                : ""
+            self.flashControl("\(label): No response (5s timeout)\(hint)", isError: true)
+        }
+        return id
+    }
 
     func pausePrint() {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1021)
-        flashControl("Paused")
+        sendTrackedCommand(method: 1021, label: "Pause Print")
     }
 
     func resumePrint() {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1023)
-        flashControl("Resumed")
+        sendTrackedCommand(method: 1023, label: "Resume Print")
     }
 
     func stopPrint() {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1022)
-        flashControl("Print stopped")
+        sendTrackedCommand(method: 1022, label: "Stop Print")
     }
 
     func emergencyStop() {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1007)
-        flashControl("Emergency stop sent", isError: true)
+        sendTrackedCommand(method: 1007, label: "Emergency Stop")
     }
 
     func homeAxes(_ axes: String = "xyz") {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1026, params: ["homed_axes": axes.lowercased()])
-        flashControl("Homing \(axes.uppercased())...")
+        sendTrackedCommand(method: 1026, params: ["homed_axes": axes.lowercased()], label: "Home \(axes.uppercased())")
     }
 
     func moveAxis(_ axis: String, distance: Double) {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1027, params: ["axes": axis.lowercased(), "distance": distance])
         let sign = distance >= 0 ? "+" : ""
-        flashControl("Move \(axis.uppercased()) \(sign)\(Int(distance))mm")
+        sendTrackedCommand(method: 1027, params: ["axes": axis.lowercased(), "distance": distance], label: "Move \(axis.uppercased()) \(sign)\(Int(distance))mm")
     }
 
     func runCalibration(_ method: Int, label: String) {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: method, params: [:])
-        flashControl("Started \(label)")
+        sendTrackedCommand(method: method, params: [:], label: label)
     }
 
     func enableInternalWebcam(_ enable: Bool) {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1042, params: ["enable": enable])
+        sendTrackedCommand(method: 1042, params: ["enable": enable], label: enable ? "Enable Webcam" : "Disable Webcam")
         if enable {
-            mqtt.sendCommand(method: 1054, params: ["Enable": 1])
+            sendTrackedCommand(method: 1054, params: ["Enable": 1], label: "Start Video Stream")
         }
-        flashControl(enable ? "Webcam stream enabled" : "Webcam stream disabled")
     }
 
     // MARK: - 4-Slot CANVAS Filament APIs (2001-2005)
 
     func refreshCanvasStatus() {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 2005, params: [:])
+        sendTrackedCommand(method: 2005, params: [:], label: "Refresh CANVAS")
         mqtt.sendCommand(method: 1002, params: [:])
-        flashControl("Refreshing CANVAS slots...")
     }
 
     func loadCanvasSlot(_ slot: Int) {
-        guard requireMQTT() else { return }
         let clamped = min(3, max(0, slot))
-        mqtt.sendCommand(method: 2001, params: ["canvas_id": 0, "tray_id": clamped])
-        flashControl("Loading Slot \(clamped + 1) (A\(clamped + 1))...")
+        sendTrackedCommand(method: 2001, params: ["canvas_id": 0, "tray_id": clamped], label: "Load Slot A\(clamped + 1)")
     }
 
     func unloadCanvasSlot(_ slot: Int) {
-        guard requireMQTT() else { return }
         let clamped = min(3, max(0, slot))
-        mqtt.sendCommand(method: 2002, params: ["canvas_id": 0, "tray_id": clamped])
-        flashControl("Unloading Slot \(clamped + 1) (A\(clamped + 1))...")
+        sendTrackedCommand(method: 2002, params: ["canvas_id": 0, "tray_id": clamped], label: "Unload Slot A\(clamped + 1)")
     }
 
     func setCanvasFilamentInfo(slot: Int, brand: String, type: String, name: String, colorHex: String, minTemp: Int, maxTemp: Int) {
-        guard requireMQTT() else { return }
         let clamped = min(3, max(0, slot))
         var cleanColor = colorHex.trimmingCharacters(in: .whitespacesAndNewlines)
         if !cleanColor.hasPrefix("#") && (cleanColor.count == 6 || cleanColor.count == 3) {
             cleanColor = "#" + cleanColor
         }
         if cleanColor.isEmpty { cleanColor = "#16803C" }
-        mqtt.sendCommand(method: 2003, params: [
+        sendTrackedCommand(method: 2003, params: [
             "canvas_id": 0,
             "tray_id": clamped,
             "brand": brand.isEmpty ? "ELEGOO" : brand,
@@ -701,8 +760,7 @@ final class PrinterViewModel: ObservableObject {
             "filament_color": cleanColor,
             "filament_min_temp": minTemp,
             "filament_max_temp": maxTemp
-        ])
-        flashControl("Updated Slot \(clamped + 1) (\(name.isEmpty ? type : name))")
+        ], label: "Edit Slot A\(clamped + 1)")
         Task {
             try? await Task.sleep(nanoseconds: 800_000_000)
             self.mqtt.sendCommand(method: 2005, params: [:])
@@ -710,10 +768,7 @@ final class PrinterViewModel: ObservableObject {
     }
 
     func setAutoRefill(_ enabled: Bool) {
-        guard requireMQTT() else { return }
-        status.autoRefill = enabled
-        mqtt.sendCommand(method: 2004, params: ["auto_refill": enabled])
-        flashControl("Auto-Refill \(enabled ? "enabled" : "disabled")")
+        sendTrackedCommand(method: 2004, params: ["auto_refill": enabled], label: "Auto-Refill \(enabled ? "ON" : "OFF")")
     }
 
     // MARK: - On-Printer Files APIs (1044, 1047, 1048, 1020)
@@ -721,7 +776,7 @@ final class PrinterViewModel: ObservableObject {
     func refreshLocalFiles() {
         guard requireMQTT() else { return }
         isLoadingFiles = true
-        mqtt.sendCommand(method: 1044, params: ["storage_media": "local", "offset": 0, "limit": 50])
+        sendTrackedCommand(method: 1044, params: ["storage_media": "local", "offset": 0, "limit": 50], label: "List Local Files")
         mqtt.sendCommand(method: 1048, params: [:])
         Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -730,8 +785,7 @@ final class PrinterViewModel: ObservableObject {
     }
 
     func startLocalFile(_ filename: String) {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1020, params: [
+        sendTrackedCommand(method: 1020, params: [
             "file_name": filename,
             "filename": filename,
             "storage_media": "local",
@@ -741,54 +795,40 @@ final class PrinterViewModel: ObservableObject {
                 "delay_video": false,
                 "slot_map": [["canvas_id": 0, "t": 0, "tray_id": selectedSlot]]
             ]
-        ])
-        flashControl("Starting \(filename)...")
+        ], label: "Start \(filename)")
     }
 
     func deleteLocalFile(_ filename: String) {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1047, params: [
+        sendTrackedCommand(method: 1047, params: [
             "storage_media": "local",
             "file_path": [filename]
-        ])
-        flashControl("Deleted \(filename)")
-        Task {
-            try? await Task.sleep(nanoseconds: 800_000_000)
-            self.refreshLocalFiles()
-        }
+        ], label: "Delete \(filename)")
     }
 
     func setSpeedMode(_ mode: Int) {
-        guard requireMQTT() else { return }
-        status.speedMode = mode
-        mqtt.sendCommand(method: 1031, params: ["mode": mode])
-        flashControl("Speed: \(status.speedModeLabel)")
+        let names = ["Silent", "Balanced", "Sport", "Ludicrous"]
+        let label = (0..<names.count).contains(mode) ? names[mode] : "Mode \(mode)"
+        sendTrackedCommand(method: 1031, params: ["mode": mode], label: "Speed: \(label)")
     }
 
     func toggleLight(_ on: Bool) {
-        guard requireMQTT() else { return }
-        status.ledOn = on
-        mqtt.sendCommand(method: 1029, params: ["power": on ? 1 : 0])
+        sendTrackedCommand(method: 1029, params: ["power": on ? 1 : 0], label: "Overhead Light \(on ? "ON" : "OFF")")
     }
 
     func applyTemperatures(nozzle: Int? = nil, bed: Int? = nil) {
-        guard requireMQTT() else { return }
         let n = min(320, max(0, nozzle ?? desiredNozzle))
         let b = min(110, max(0, bed ?? desiredBed))
         desiredNozzle = n
         desiredBed = b
-        mqtt.sendCommand(method: 1028, params: ["extruder": n, "heater_bed": b])
-        flashControl("Target \(n)° / \(b)°C")
+        sendTrackedCommand(method: 1028, params: ["extruder": n, "heater_bed": b], label: "Temp \(n)° / \(b)°C")
     }
 
     func applyFans() {
-        guard requireMQTT() else { return }
-        mqtt.sendCommand(method: 1030, params: [
+        sendTrackedCommand(method: 1030, params: [
             "fan": Int(round((desiredModelFan / 100.0) * 255.0)),
             "aux_fan": Int(round((desiredAuxFan / 100.0) * 255.0)),
             "box_fan": Int(round((desiredCaseFan / 100.0) * 255.0))
-        ])
-        flashControl("Fan speeds applied")
+        ], label: "Set Fans")
     }
 
     // MARK: - G-code Upload
@@ -810,6 +850,7 @@ final class PrinterViewModel: ObservableObject {
     func setSelectedFile(_ url: URL) {
         selectedGcodeURL = url
         uploadStatus = nil
+        selectedGcodeThumbnail = Self.extractGcodeThumbnail(from: url)
         if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
            let size = attrs[.size] as? Int64 {
             let fmt = ByteCountFormatter()
@@ -823,7 +864,39 @@ final class PrinterViewModel: ObservableObject {
     func clearSelectedFile() {
         selectedGcodeURL = nil
         selectedGcodeSize = nil
+        selectedGcodeThumbnail = nil
         uploadStatus = nil
+    }
+
+    /// Parses embedded PNG/JPEG thumbnail from ElegooSlicer/OrcaSlicer .gcode header
+    private static func extractGcodeThumbnail(from url: URL) -> NSImage? {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+        // Read first 512 KB (thumbnails are always in the header)
+        let data = fh.readData(ofLength: 512 * 1024)
+        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii) else { return nil }
+        var bestImage: NSImage?
+        var capturing = false
+        var b64Lines: [String] = []
+        for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("; thumbnail begin") || line.hasPrefix("; thumbnail_JPG begin") {
+                capturing = true
+                b64Lines.removeAll(keepingCapacity: true)
+            } else if line.hasPrefix("; thumbnail end") || line.hasPrefix("; thumbnail_JPG end") {
+                capturing = false
+                let joined = b64Lines.joined()
+                if let imgData = Data(base64Encoded: joined), let img = NSImage(data: imgData) {
+                    if bestImage == nil || img.size.width > (bestImage?.size.width ?? 0) {
+                        bestImage = img
+                    }
+                }
+            } else if capturing && line.hasPrefix(";") {
+                let cleaned = line.dropFirst().trimmingCharacters(in: .whitespaces)
+                b64Lines.append(cleaned)
+            }
+        }
+        return bestImage
     }
 
     func uploadAndMaybePrint() {
@@ -918,28 +991,93 @@ final class PrinterViewModel: ObservableObject {
         case .connected:
             isConnecting = false
             mqttConnected = true
+            isRegistered = nil
+            registrationMessage = nil
             mqttMessage = "Connected"
             status.isOnline = true
             showConnectionPopover = false
-            flashControl("Connected via LAN")
+            flashControl("Connected to MQTT broker")
+        case .registered(let ok, _, let msg):
+            isRegistered = ok
+            registrationMessage = msg
+            if ok {
+                flashControl("Control session registered")
+            } else if let msg {
+                flashControl(msg, isError: true)
+            }
         case .disconnected(let reason):
             isConnecting = false
             mqttConnected = false
+            isRegistered = nil
+            registrationMessage = nil
             syncedControlsOnce = false
             status = PrinterStatus()
             localFiles = []
+            latestRawStatusJSON = ""
+            activeJobThumbnail = nil
+            requestedThumbnailForFile = ""
             mqttMessage = reason ?? "Disconnected"
+        case .rawTraffic(let dir, let topic, let payloadText):
+            mqttTraffic.insert(MQTTLogEntry(timestamp: Date(), direction: dir, topic: topic, payload: payloadText), at: 0)
+            if mqttTraffic.count > 300 { mqttTraffic.removeLast(mqttTraffic.count - 300) }
         case .message(let topic, let payload):
             guard let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { return }
             if topic.hasSuffix("/api_status") {
+                if let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+                   let str = String(data: pretty, encoding: .utf8) {
+                    latestRawStatusJSON = str
+                }
                 let body = (obj["result"] as? [String: Any]) ?? obj
                 applyStatusDict(body, timestamp: Date())
             } else if topic.hasSuffix("/api_response") {
-                if let result = obj["result"] as? [String: Any] {
-                    if let code = result["error_code"] as? Int, code != 0 {
-                        flashControl("Error \(code)", isError: true)
+                let rawResp: String
+                if let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+                   let str = String(data: pretty, encoding: .utf8) {
+                    rawResp = str
+                } else {
+                    rawResp = String(data: payload, encoding: .utf8) ?? "{}"
+                }
+
+                let respId = obj["id"] as? Int
+                let resultDict = obj["result"] as? [String: Any]
+                let errCode = (resultDict?["error_code"] as? Int)
+                    ?? (obj["error_code"] as? Int)
+                    ?? (obj["code"] as? Int)
+                    ?? 0
+                let errMsg = (resultDict?["message"] as? String)
+                    ?? (obj["message"] as? String)
+                    ?? CC2ErrorCodes.describe(errCode)
+
+                if let respId, let idx = commandHistory.firstIndex(where: { $0.id == respId }) {
+                    let latencyMs = max(1, Int(Date().timeIntervalSince(commandHistory[idx].sentAt) * 1000))
+                    commandHistory[idx].responseJSON = rawResp
+                    let label = commandHistory[idx].label
+                    if errCode == 0 {
+                        commandHistory[idx].outcome = .succeeded(code: 0, latencyMs: latencyMs)
+                        flashControl("\(label) · OK (\(latencyMs)ms)")
+                        // Trigger fresh live status so UI updates from actual hardware state
+                        if commandHistory[idx].method != 1002 && commandHistory[idx].method != 2005 {
+                            mqtt.sendCommand(method: 1002, params: [:])
+                        }
+                    } else {
+                        commandHistory[idx].outcome = .failed(code: errCode, message: errMsg, latencyMs: latencyMs)
+                        flashControl("\(label) · Error \(errCode): \(errMsg)", isError: true)
                     }
-                    applyStatusDict(result, timestamp: Date())
+                } else if errCode != 0 {
+                    flashControl("Printer error \(errCode): \(errMsg)", isError: true)
+                }
+
+                if let resultDict {
+                    // Check for base64 thumbnail returned by method 1045 (GET_FILE_THUMBNAIL)
+                    if let thumbB64 = (resultDict["thumbnail"] as? String) ?? (resultDict["data"] as? String) ?? (resultDict["image"] as? String),
+                       !thumbB64.isEmpty {
+                        let cleaned = thumbB64.components(separatedBy: ",").last ?? thumbB64
+                        if let imgData = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters),
+                           let img = NSImage(data: imgData) {
+                            activeJobThumbnail = img
+                        }
+                    }
+                    applyStatusDict(resultDict, timestamp: Date())
                 }
             }
         }
@@ -994,7 +1132,17 @@ final class PrinterViewModel: ObservableObject {
                     status.currentJobUUID = ""
                 }
             }
-            if let fn = ps["filename"] as? String { status.filename = fn }
+            if let fn = ps["filename"] as? String {
+                status.filename = fn
+                if !fn.isEmpty && fn != requestedThumbnailForFile && mqttConnected {
+                    requestedThumbnailForFile = fn
+                    activeJobThumbnail = nil
+                    mqtt.sendCommand(method: 1045, params: ["storage_media": "local", "file_name": fn])
+                } else if fn.isEmpty {
+                    requestedThumbnailForFile = ""
+                    activeJobThumbnail = nil
+                }
+            }
             if let st = ps["state"] as? String { status.state = st }
             if let cl = ps["current_layer"] as? Int { status.currentLayer = cl }
             if let tl = ps["total_layer"] as? Int { status.totalLayer = tl }
@@ -1122,8 +1270,8 @@ func colorFromHex(_ hex: String) -> Color {
 // MARK: - Root Layout
 
 struct ContentView: View {
-    @StateObject private var camera = CameraViewModel()
-    @StateObject private var printer = PrinterViewModel()
+    @ObservedObject var camera: CameraViewModel
+    @ObservedObject var printer: PrinterViewModel
     @State private var selectedTab: InspectorTab = .status
 
     var body: some View {
@@ -1137,14 +1285,7 @@ struct ContentView: View {
         .ignoresSafeArea(.all, edges: .top)
         .onReceive(printer.$status.map(\.cameraReported).removeDuplicates()) { value in
             camera.cameraReported = value
-            if let value { camera.log("Printer reports external_device.camera = \(value)") }        }
-        .onAppear {
-            camera.start()
-            printer.start()
-        }
-        .onDisappear {
-            camera.stop()
-            printer.stop()
+            if let value { camera.log("Printer reports external_device.camera = \(value)") }
         }
     }
 }
@@ -1490,13 +1631,45 @@ struct InspectorView: View {
                             MinimalLANNotice(printer: printer)
                         }
 
+                        if printer.isRegistered == false, let regMsg = printer.registrationMessage {
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.octagon.fill")
+                                    .foregroundColor(.red)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Control Session Rejected")
+                                        .font(.caption.weight(.semibold))
+                                    Text(regMsg)
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                Spacer()
+                                Button("Console") { printer.showDeveloperConsole = true }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.red.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                        }
+
                         if let fb = printer.controlFeedback {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 8) {
                                 Image(systemName: fb.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                                     .foregroundColor(fb.isError ? .orange : .green)
                                 Text(fb.text)
-                                    .font(.caption)
+                                    .font(.caption.weight(.medium))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer()
+                                Button("Details") { printer.showDeveloperConsole = true }
+                                    .buttonStyle(.plain)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundColor(.accentColor)
                             }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background((fb.isError ? Color.orange : Color.green).opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
                             .foregroundColor(.primary)
                         }
 
@@ -1538,6 +1711,16 @@ struct InspectorView: View {
                         .monospacedDigit()
                         .foregroundColor(.secondary)
                     Spacer()
+                    Button("Console") {
+                        printer.showDeveloperConsole = true
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.weight(.medium))
+                    .foregroundColor(.secondary)
+                    .help("Open Developer Console (RPC & MQTT Inspector)")
+                    .sheet(isPresented: $printer.showDeveloperConsole) {
+                        DeveloperConsoleSheet(printer: printer, isPresented: $printer.showDeveloperConsole)
+                    }
                     Button("MCP") {
                         showMCPPopover.toggle()
                     }
@@ -1635,12 +1818,22 @@ struct MinimalStatusTab: View {
         VStack(alignment: .leading, spacing: 22) {
             // Hero Progress Section
             VStack(alignment: .leading, spacing: 14) {
-                Text(jobTitleText)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.secondary)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .help(printer.status.filename ?? "")
+                HStack(alignment: .center, spacing: 10) {
+                    if let thumb = printer.activeJobThumbnail, printer.status.hasLiveTelemetry {
+                        Image(nsImage: thumb)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+                    }
+                    Text(jobTitleText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .help(printer.status.filename ?? "")
+                }
 
                 HStack(alignment: .firstTextBaseline) {
                     Text(progressText)
@@ -2237,9 +2430,18 @@ struct MinimalFilesTab: View {
             VStack(spacing: 10) {
                 if let url = printer.selectedGcodeURL {
                     HStack(spacing: 12) {
-                        Image(systemName: "doc.text")
-                            .font(.system(size: 22, weight: .light))
-                            .foregroundColor(.accentColor)
+                        if let thumb = printer.selectedGcodeThumbnail {
+                            Image(nsImage: thumb)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+                        } else {
+                            Image(systemName: "doc.text")
+                                .font(.system(size: 22, weight: .light))
+                                .foregroundColor(.accentColor)
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(url.lastPathComponent)
                                 .font(.callout.weight(.medium))
@@ -2727,8 +2929,12 @@ struct MCPConfigPopover: View {
 
 // MARK: - App Entrypoint
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
+    private var menuBar: MenuBarController?
+    private let camera = CameraViewModel()
+    private let printer = PrinterViewModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -2744,26 +2950,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.delegate = self
         window.minSize = NSSize(width: 880, height: 540)
-        window.contentView = NSHostingView(rootView: ContentView())
+        window.contentView = NSHostingView(rootView: ContentView(camera: camera, printer: printer))
         window.center()
         window.setFrameAutosaveName("3DPrintMainWindow")
         window.makeKeyAndOrderFront(nil)
         self.window = window
 
+        // Start shared camera & printer services once
+        camera.start()
+        printer.start()
+
+        // Native macOS Menu Bar Status Widget (top-right)
+        self.menuBar = MenuBarController(printer: printer) { [weak self] in
+            self?.showMainWindow()
+        }
+
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            showMainWindow()
+        }
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        camera.stop()
+        printer.stop()
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        // Keep running in the macOS Menu Bar so live print monitoring continues
+        false
     }
 }
 
 if CommandLine.arguments.contains("--mcp") {
     MCPServer().run()
 } else {
-    let app = NSApplication.shared
-    let delegate = AppDelegate()
-    app.delegate = delegate
-    app.run()
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
 }

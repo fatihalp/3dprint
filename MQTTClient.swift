@@ -88,11 +88,14 @@ enum MQTTCodec {
 final class CC2MQTTClient: @unchecked Sendable {
     enum ConnectionEvent {
         case connected
+        case registered(ok: Bool, code: Int?, message: String?)
         case disconnected(String?)
         case message(topic: String, payload: Data)
+        case rawTraffic(direction: String, topic: String, payloadText: String)
     }
 
     private let queue = DispatchQueue(label: "local.filament.cc2mqtt")
+    private let idLock = NSLock()
     private var connection: NWConnection?
     private var pingTimer: DispatchSourceTimer?
     private var connectTimer: DispatchSourceTimer?
@@ -106,6 +109,7 @@ final class CC2MQTTClient: @unchecked Sendable {
     private var username: String = "elegoo"
     private var accessCode: String = ""
     private var clientId: String = "pm_\(UUID().uuidString.prefix(8).lowercased())"
+    private var registerRequestId: String = UUID().uuidString
 
     var onEvent: ((ConnectionEvent) -> Void)?
 
@@ -119,6 +123,7 @@ final class CC2MQTTClient: @unchecked Sendable {
             self.username = username
             self.accessCode = accessCode
             self.clientId = "pm_\(UUID().uuidString.prefix(8).lowercased())"
+            self.registerRequestId = UUID().uuidString
             self.buffer.removeAll()
 
             guard let nwPort = NWEndpoint.Port(rawValue: port) else {
@@ -174,20 +179,28 @@ final class CC2MQTTClient: @unchecked Sendable {
         }
     }
 
-    func sendCommand(method: Int, params: [String: Any] = [:]) {
+    @discardableResult
+    func sendCommand(method: Int, params: [String: Any] = [:]) -> (id: Int, json: String) {
+        idLock.lock()
+        let id = nextRpcId
+        nextRpcId += 1
+        idLock.unlock()
+
+        let body: [String: Any] = [
+            "id": id,
+            "method": method,
+            "params": params
+        ]
+        let data = (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
+        let jsonText = String(data: data, encoding: .utf8) ?? "{}"
+
         queue.async { [weak self] in
             guard let self, self.connection != nil, !self.serialNumber.isEmpty else { return }
-            let id = self.nextRpcId
-            self.nextRpcId += 1
-            let body: [String: Any] = [
-                "id": id,
-                "method": method,
-                "params": params
-            ]
-            guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
             let topic = "elegoo/\(self.serialNumber)/\(self.clientId)/api_request"
             self.sendRaw(MQTTCodec.makePublish(topic: topic, payload: data))
+            self.onEvent?(.rawTraffic(direction: "TX", topic: topic, payloadText: jsonText))
         }
+        return (id, jsonText)
     }
 
     private func disconnectLocked(notify: Bool) {
@@ -299,6 +312,22 @@ final class CC2MQTTClient: @unchecked Sendable {
             let payloadStart = 2 + topicLen + (qos > 0 ? 2 : 0)
             guard payloadStart <= body.count else { return }
             let payload = Data(body[payloadStart..<body.count])
+            let payloadText = String(data: payload, encoding: .utf8) ?? "<binary \(payload.count)B>"
+            onEvent?(.rawTraffic(direction: "RX", topic: topic, payloadText: payloadText))
+
+            if topic.hasSuffix("/register_response") && topic == "elegoo/\(serialNumber)/\(registerRequestId)/register_response" {
+                if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] {
+                    let errStr = (obj["error"] as? String)?.lowercased()
+                    let code = obj["code"] as? Int
+                    if errStr == "ok" {
+                        onEvent?(.registered(ok: true, code: 0, message: "Control session registered"))
+                    } else if code == 3 {
+                        onEvent?(.registered(ok: false, code: 3, message: "Registration rejected: max 2 LAN clients reached. Close ElegooSlicer or mobile app to free a slot."))
+                    } else {
+                        onEvent?(.registered(ok: false, code: code, message: "Registration failed: \(payloadText)"))
+                    }
+                }
+            }
             onEvent?(.message(topic: topic, payload: payload))
         default:
             break
@@ -314,7 +343,8 @@ final class CC2MQTTClient: @unchecked Sendable {
         } else {
             topics = [
                 "elegoo/\(serialNumber)/api_status",
-                "elegoo/\(serialNumber)/\(clientId)/api_response"
+                "elegoo/\(serialNumber)/\(clientId)/api_response",
+                "elegoo/\(serialNumber)/\(registerRequestId)/register_response"
             ]
         }
         let pid = nextPacketId
@@ -324,13 +354,16 @@ final class CC2MQTTClient: @unchecked Sendable {
         if !serialNumber.isEmpty {
             let reg: [String: Any] = [
                 "client_id": clientId,
-                "request_id": UUID().uuidString
+                "request_id": registerRequestId
             ]
-            if let regData = try? JSONSerialization.data(withJSONObject: reg) {
-                sendRaw(MQTTCodec.makePublish(topic: "elegoo/\(serialNumber)/api_register", payload: regData))
+            if let regData = try? JSONSerialization.data(withJSONObject: reg, options: [.sortedKeys]) {
+                let regTopic = "elegoo/\(serialNumber)/api_register"
+                sendRaw(MQTTCodec.makePublish(topic: regTopic, payload: regData))
+                let regText = String(data: regData, encoding: .utf8) ?? "{}"
+                onEvent?(.rawTraffic(direction: "TX", topic: regTopic, payloadText: regText))
             }
             // Request attributes, full status, CANVAS slots, and storage capacity after registration
-            queue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            queue.asyncAfter(deadline: .now() + 0.35) { [weak self] in
                 self?.sendCommand(method: 1001, params: [:])
                 self?.sendCommand(method: 1002, params: [:])
                 self?.sendCommand(method: 2005, params: [:])

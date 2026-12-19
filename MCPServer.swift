@@ -311,6 +311,15 @@ final class MCPPrinterBridge: @unchecked Sendable {
             lock.unlock()
             sems.forEach { $0.signal() }
 
+        case .registered(let ok, _, let msg):
+            if !ok, let msg {
+                lastDisconnectReason = msg
+            }
+            lock.unlock()
+
+        case .rawTraffic:
+            lock.unlock()
+
         case .disconnected(let reason):
             mqttConnected = false
             snapshot = MCPPrinterSnapshot()
