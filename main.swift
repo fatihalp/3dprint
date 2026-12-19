@@ -513,6 +513,13 @@ struct PrinterStatus {
 
     var displayState: String {
         if !isOnline { return "Offline" }
+        // The CC2 reports machine_status.status 2 together with print_status.state "printing"
+        // while a job is heating or leveling, so the job state string wins when it names one.
+        switch (state ?? "").lowercased() {
+        case "printing": return "Printing"
+        case "paused": return "Paused"
+        default: break
+        }
         if let code = machineStatusCode, code != 0, let official = Self.machineStatusName(code) {
             return official
         }
