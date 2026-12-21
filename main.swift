@@ -480,59 +480,41 @@ struct PrinterStatus {
         }
     }
 
-    /// Official Elegoo Centauri Carbon 2 PrinterStatus enum (from ElegooSlicer PrinterNetworkInfo.hpp)
+    /// Official Elegoo Centauri Carbon 2 MQTT machine_status.status codes (0–15)
     static func machineStatusName(_ code: Int) -> String? {
         switch code {
-        case 0: return "Idle"
-        case 1: return "Printing"
-        case 2: return "Paused"
-        case 3: return "Pausing"
-        case 4: return "Canceled"
-        case 5: return "Self-Checking"
-        case 6: return "Auto-Leveling"
-        case 7: return "PID Calibrating"
-        case 8: return "Resonance Testing"
+        case 0: return "Initializing"
+        case 1: return "Idle"
+        case 2: return "Printing"
+        case 3: return "Loading Filament"
+        case 4: return "Unloading Filament"
+        case 5: return "Auto Leveling"
+        case 6: return "PID Calibrating"
+        case 7: return "Resonance Testing"
+        case 8: return "Self Checking"
         case 9: return "Updating"
-        case 10: return "File Copying"
+        case 10: return "Homing"
         case 11: return "File Transferring"
-        case 12: return "Homing"
-        case 13: return "Preheating"
-        case 14: return "Filament Operating"
-        case 15: return "Extruder Operating"
-        case 16: return "Print Completed"
-        case 17: return "RFID Recognizing"
-        case 18: return "Video Composing"
-        case 19: return "Emergency Stop"
-        case 20: return "Power Loss Recovery"
-        case 21: return "Initializing"
-        case 998: return "Busy"
-        case 999: return "Error"
+        case 12: return "Creating Timelapse"
+        case 13: return "Extruder Operating"
+        case 14: return "Emergency Stop"
+        case 15: return "Power Loss Recovery"
         default: return nil
         }
     }
 
     var displayState: String {
         if !isOnline { return "Offline" }
-        // The CC2 reports machine_status.status 2 together with print_status.state "printing"
-        // while a job is heating or leveling, so the job state string wins when it names one.
-        switch (state ?? "").lowercased() {
-        case "printing": return "Printing"
-        case "paused": return "Paused"
-        default: break
-        }
-        if let code = machineStatusCode, code != 0, let official = Self.machineStatusName(code) {
+        let raw = (state ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw == "paused" { return "Paused" }
+        if raw == "pausing" { return "Pausing" }
+        if raw == "complete" || raw == "completed" { return "Completed" }
+        if let code = machineStatusCode, let official = Self.machineStatusName(code) {
             return official
         }
-        guard let raw = state else { return hasLiveTelemetry ? "Idle" : "Connecting..." }
-        switch raw.lowercased() {
-        case "printing": return "Printing"
-        case "paused": return "Paused"
-        case "complete", "completed": return "Completed"
-        case "":
-            return (filename?.isEmpty == false) ? "Active" : "Idle"
-        default:
-            return raw.capitalized
-        }
+        if raw == "printing" { return "Printing" }
+        if !raw.isEmpty { return raw.capitalized }
+        return hasLiveTelemetry ? "Idle" : "Connecting..."
     }
 }
 
@@ -956,19 +938,17 @@ final class PrinterViewModel: ObservableObject {
     }
 
     var hasActiveJob: Bool {
-        guard isPrinterConnected else { return false }
+        guard isPrinterConnected, status.hasLiveTelemetry else { return false }
         let s = (status.state ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let inactiveStates: Set<String> = [
-            "idle", "complete", "completed", "cancelled", "canceled", "stopped", "ready", "standby"
-        ]
-        if inactiveStates.contains(s) {
-            return (status.remainingTimeSec ?? 0) > 0
+        if s == "printing" || s == "paused" || s == "pausing" || s == "resuming" {
+            return true
         }
-        if !s.isEmpty { return true }
-        if let fn = status.filename, !fn.isEmpty { return true }
-        if let rem = status.remainingTimeSec, rem > 0 { return true }
-        if let prog = status.progress, prog > 0 && prog < 100 { return true }
-        if let code = status.machineStatusCode, code > 0 { return true }
+        if status.machineStatusCode == 2 {
+            return true
+        }
+        if let fn = status.filename, !fn.isEmpty, (status.remainingTimeSec ?? 0) > 0 {
+            return true
+        }
         return false
     }
 

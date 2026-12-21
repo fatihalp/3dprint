@@ -68,17 +68,15 @@ struct MCPPrinterSnapshot {
     var hasActiveJob: Bool {
         guard hasLiveTelemetry else { return false }
         let s = (state ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let inactiveStates: Set<String> = [
-            "idle", "complete", "completed", "cancelled", "canceled", "stopped", "ready", "standby"
-        ]
-        if inactiveStates.contains(s) {
-            return (remainingTimeSec ?? 0) > 0
+        if s == "printing" || s == "paused" || s == "pausing" || s == "resuming" {
+            return true
         }
-        if !s.isEmpty { return true }
-        if let fn = filename, !fn.isEmpty { return true }
-        if let rem = remainingTimeSec, rem > 0 { return true }
-        if let prog = progress, prog > 0 && prog < 100 { return true }
-        if let code = machineStatusCode, code > 0 { return true }
+        if machineStatusCode == 2 {
+            return true
+        }
+        if let fn = filename, !fn.isEmpty, (remainingTimeSec ?? 0) > 0 {
+            return true
+        }
         return false
     }
 
