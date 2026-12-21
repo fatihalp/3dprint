@@ -1804,141 +1804,188 @@ struct MinimalStatusTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            // Hero Progress Section
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .center, spacing: 10) {
-                    if let thumb = printer.activeJobThumbnail, printer.status.hasLiveTelemetry {
-                        Image(nsImage: thumb)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 48, height: 48)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+            if printer.hasActiveJob {
+                // ACTIVE PRINT JOB DESIGN
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .center, spacing: 10) {
+                        if let thumb = printer.activeJobThumbnail, printer.status.hasLiveTelemetry {
+                            Image(nsImage: thumb)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 48, height: 48)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(printer.status.displayState.lowercased() == "paused" ? Color.orange : Color.green)
+                                    .frame(width: 7, height: 7)
+                                Text(printer.status.displayState.uppercased())
+                                    .font(.system(size: 10, weight: .bold))
+                                    .tracking(0.7)
+                                    .foregroundColor(printer.status.displayState.lowercased() == "paused" ? .orange : .green)
+                            }
+                            Text(jobTitleText)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundColor(.primary)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                                .help(printer.status.filename ?? "")
+                        }
                     }
-                    Text(jobTitleText)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(.secondary)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
-                        .help(printer.status.filename ?? "")
-                }
 
-                HStack(alignment: .firstTextBaseline) {
-                    Text(progressText)
-                        .font(.system(size: 44, weight: .semibold, design: .rounded))
-                        .foregroundColor(printer.status.hasLiveTelemetry ? .primary : .secondary)
-                        .monospacedDigit()
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(remainingText)
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(printer.status.hasLiveTelemetry ? .primary : .secondary)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(progressText)
+                            .font(.system(size: 44, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                        Text("ETA \(etaText)")
-                            .font(.caption)
-                            .monospacedDigit()
-                            .foregroundColor(.secondary)
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(remainingText)
+                                .font(.system(size: 14, weight: .medium))
+                                .monospacedDigit()
+                            Text("ETA \(etaText)")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundColor(.secondary)
+                        }
                     }
-                }
 
-                // Clean thin progress bar
-                GeometryReader { geo in
-                    let pct = printer.status.hasLiveTelemetry
-                        ? min(1.0, max(0.0, Double(printer.status.progress ?? 0) / 100.0))
-                        : 0.0
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.10))
-                        if pct > 0 {
+                    // Active progress bar
+                    GeometryReader { geo in
+                        let pct = min(1.0, max(0.0, Double(printer.status.progress ?? 0) / 100.0))
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.12))
                             Capsule()
-                                .fill(Color.accentColor)
+                                .fill(printer.status.displayState.lowercased() == "paused" ? Color.orange : Color.accentColor)
                                 .frame(width: max(4, geo.size.width * pct))
                         }
                     }
-                }
-                .frame(height: 5)
+                    .frame(height: 6)
 
-                // Key Metrics Row (live-only, N/A when unavailable)
-                HStack {
-                    StatColumn(label: "Layer", value: layerText)
-                    Spacer()
-                    StatColumn(label: "Elapsed", value: elapsedText)
-                    Spacer()
-                    StatColumn(label: "Speed", value: printer.status.hasLiveTelemetry ? printer.status.speedModeLabel : "N/A", alignment: .trailing)
-                }
-                .padding(.top, 2)
-
-                // Clean Native Action Buttons (clearly highlighted when active)
-                HStack(spacing: 10) {
-                    if (printer.status.state ?? "").lowercased() == "paused" {
-                        Button(action: { printer.resumePrint() }) {
-                            Label("Resume", systemImage: "play.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                        .controlSize(.large)
-                        .disabled(!printer.hasActiveJob)
-                        .help(printer.isPrinterConnected ? (printer.hasActiveJob ? "Resume print" : "No active print job") : "Printer is offline")
-                    } else {
-                        Button(action: { printer.pausePrint() }) {
-                            Label("Pause", systemImage: "pause.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.orange)
-                        .controlSize(.large)
-                        .disabled(!printer.hasActiveJob)
-                        .help(printer.isPrinterConnected ? (printer.hasActiveJob ? "Pause print" : "No active print job") : "Printer is offline")
-                    }
-
-                    Button(role: .destructive, action: {
-                        guard printer.hasActiveJob else { return }
-                        confirmStop = true
-                    }) {
-                        Label("Stop", systemImage: "stop.fill")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .controlSize(.large)
-                    .disabled(!printer.hasActiveJob)
-                    .help(printer.isPrinterConnected ? (printer.hasActiveJob ? "Stop active print" : "No active print job") : "Printer is offline")
-                    .alert("Stop current print?", isPresented: $confirmStop) {
-                        Button("Cancel", role: .cancel) {}
-                        Button("Stop Print", role: .destructive) { printer.stopPrint() }
-                    } message: {
-                        Text("This will cancel the active print job on \(printer.status.printerName ?? "Centauri Carbon 2").")
-                    }
-                }
-                .padding(.top, 2)
-
-                // Quick Print Speed Control (directly in Status)
-                VStack(alignment: .leading, spacing: 6) {
+                    // Key Metrics Row
                     HStack {
-                        Text("PRINT SPEED")
-                            .font(.system(size: 10, weight: .semibold))
-                            .tracking(0.8)
-                            .foregroundColor(.secondary)
+                        StatColumn(label: "Layer", value: layerText)
                         Spacer()
-                        Text(printer.status.hasLiveTelemetry ? printer.status.speedModeLabel : "N/A")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
+                        StatColumn(label: "Elapsed", value: elapsedText)
+                        Spacer()
+                        StatColumn(label: "Speed", value: printer.status.speedModeLabel, alignment: .trailing)
                     }
-                    Picker("", selection: Binding(
-                        get: { printer.status.speedMode ?? 1 },
-                        set: { printer.setSpeedMode($0) }
-                    )) {
-                        Text("Silent").tag(0)
-                        Text("Balanced").tag(1)
-                        Text("Sport").tag(2)
-                        Text("Ludicrous").tag(3)
+                    .padding(.top, 2)
+
+                    // Active Print Action Buttons
+                    HStack(spacing: 10) {
+                        if printer.status.displayState.lowercased() == "paused" {
+                            Button(action: { printer.resumePrint() }) {
+                                Label("Resume", systemImage: "play.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.green)
+                            .controlSize(.large)
+                        } else {
+                            Button(action: { printer.pausePrint() }) {
+                                Label("Pause", systemImage: "pause.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.orange)
+                            .controlSize(.large)
+                        }
+
+                        Button(role: .destructive, action: { confirmStop = true }) {
+                            Label("Stop", systemImage: "stop.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .controlSize(.large)
+                        .alert("Stop current print?", isPresented: $confirmStop) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Stop Print", role: .destructive) { printer.stopPrint() }
+                        } message: {
+                            Text("This will cancel the active print job on \(printer.status.printerName ?? "Centauri Carbon 2").")
+                        }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .disabled(!printer.isPrinterConnected)
-                    .opacity(printer.isPrinterConnected ? 1.0 : 0.45)
+                    .padding(.top, 2)
+
+                    // Quick Print Speed Control (only shown during active print)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("PRINT SPEED")
+                                .font(.system(size: 10, weight: .semibold))
+                                .tracking(0.8)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text(printer.status.speedModeLabel)
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        Picker("", selection: Binding(
+                            get: { printer.status.speedMode ?? 1 },
+                            set: { printer.setSpeedMode($0) }
+                        )) {
+                            Text("Silent").tag(0)
+                            Text("Balanced").tag(1)
+                            Text("Sport").tag(2)
+                            Text("Ludicrous").tag(3)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                    }
+                    .padding(.top, 4)
                 }
-                .padding(.top, 4)
+                .padding(14)
+                .background(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill((printer.status.displayState.lowercased() == "paused" ? Color.orange : Color.accentColor).opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke((printer.status.displayState.lowercased() == "paused" ? Color.orange : Color.accentColor).opacity(0.28), lineWidth: 1)
+                )
+            } else if printer.isPrinterConnected {
+                // IDLE / READY TO PRINT DESIGN (No 0%, no Pause/Stop!)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        Image(systemName: printer.status.displayState == "Idle" ? "checkmark.circle.fill" : "gearshape.2.fill")
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundColor(printer.status.displayState == "Idle" ? .green : .accentColor)
+                            .frame(width: 40, height: 40)
+                            .background((printer.status.displayState == "Idle" ? Color.green : Color.accentColor).opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(printer.status.displayState == "Idle" ? "Ready to Print" : printer.status.displayState)
+                                .font(.system(size: 16, weight: .semibold))
+                            Text("No active print job on \(printer.status.printerName ?? "Centauri Carbon 2")")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                    }
+
+                    HStack(spacing: 8) {
+                        Button(action: { selectedTab = .upload }) {
+                            Label("Upload .gcode", systemImage: "arrow.up.doc.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.regular)
+
+                        Button(action: { selectedTab = .filament }) {
+                            Label("Filament", systemImage: "circle.grid.2x2.fill")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                    }
+                }
+                .padding(14)
+                .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+                )
             }
 
             Divider().opacity(0.28)

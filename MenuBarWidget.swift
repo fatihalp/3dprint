@@ -180,54 +180,107 @@ struct MenuBarPopoverView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             } else {
-                // Job & Progress
-                VStack(alignment: .leading, spacing: 8) {
-                    Text((printer.status.filename?.isEmpty == false) ? printer.status.filename! : "No active job")
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                if printer.hasActiveJob {
+                    // Active Job Layout
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text((printer.status.filename?.isEmpty == false) ? printer.status.filename! : "Active print")
+                            .font(.caption.weight(.medium))
+                            .foregroundColor(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
 
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(printer.status.progress.map { "\($0)%" } ?? "N/A")
-                            .font(.system(size: 32, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text((printer.status.remainingTimeSec ?? 0) > 0 ? "~\(formatDuration(printer.status.remainingTimeSec!)) left" : "N/A")
-                                .font(.caption.weight(.medium))
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(printer.status.progress.map { "\($0)%" } ?? "N/A")
+                                .font(.system(size: 32, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
-                            Text("ETA \(etaText)")
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                                .monospacedDigit()
-                        }
-                    }
-
-                    GeometryReader { geo in
-                        let pct = min(1.0, max(0.0, Double(printer.status.progress ?? 0) / 100.0))
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.primary.opacity(0.12))
-                            if pct > 0 {
-                                Capsule().fill(Color.accentColor).frame(width: max(4, geo.size.width * pct))
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text((printer.status.remainingTimeSec ?? 0) > 0 ? "~\(formatDuration(printer.status.remainingTimeSec!)) left" : "N/A")
+                                    .font(.caption.weight(.medium))
+                                    .monospacedDigit()
+                                Text("ETA \(etaText)")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                    .monospacedDigit()
                             }
                         }
-                    }
-                    .frame(height: 5)
 
-                    HStack {
-                        let layerStr: String = {
-                            guard let cur = printer.status.currentLayer else { return "N/A" }
-                            if let tot = printer.status.totalLayer, tot > 0 { return "\(cur) / \(tot)" }
-                            return "\(cur)"
-                        }()
-                        Text("Layer \(layerStr)")
-                        Spacer()
-                        Text("Speed \(printer.status.speedModeLabel)")
+                        GeometryReader { geo in
+                            let pct = min(1.0, max(0.0, Double(printer.status.progress ?? 0) / 100.0))
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.primary.opacity(0.12))
+                                if pct > 0 {
+                                    Capsule()
+                                        .fill(printer.status.displayState.lowercased() == "paused" ? Color.orange : Color.accentColor)
+                                        .frame(width: max(4, geo.size.width * pct))
+                                }
+                            }
+                        }
+                        .frame(height: 5)
+
+                        HStack {
+                            let layerStr: String = {
+                                guard let cur = printer.status.currentLayer else { return "N/A" }
+                                if let tot = printer.status.totalLayer, tot > 0 { return "\(cur) / \(tot)" }
+                                return "\(cur)"
+                            }()
+                            Text("Layer \(layerStr)")
+                            Spacer()
+                            Text("Speed \(printer.status.speedModeLabel)")
+                        }
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .monospacedDigit()
                     }
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .monospacedDigit()
+
+                    // Quick Print Controls (only shown when a job is active)
+                    HStack(spacing: 8) {
+                        if printer.status.displayState.lowercased() == "paused" {
+                            Button(action: { printer.resumePrint() }) {
+                                Label("Resume", systemImage: "play.fill").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.green)
+                            .controlSize(.regular)
+                        } else {
+                            Button(action: { printer.pausePrint() }) {
+                                Label("Pause", systemImage: "pause.fill").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.orange)
+                            .controlSize(.regular)
+                        }
+
+                        Button(role: .destructive, action: { confirmStop = true }) {
+                            Label("Stop", systemImage: "stop.fill").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .controlSize(.regular)
+                        .alert("Stop current print?", isPresented: $confirmStop) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Stop Print", role: .destructive) { printer.stopPrint() }
+                        } message: {
+                            Text("This will cancel the active print job.")
+                        }
+                    }
+                } else {
+                    // Idle / Ready Layout (no progress bar, no Pause/Stop)
+                    HStack(spacing: 10) {
+                        Image(systemName: printer.status.displayState == "Idle" ? "checkmark.circle.fill" : "gearshape.2.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(printer.status.displayState == "Idle" ? .green : .accentColor)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(printer.status.displayState == "Idle" ? "Ready to Print" : printer.status.displayState)
+                                .font(.callout.weight(.semibold))
+                            Text("No active print job")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(10)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
                 }
 
                 // Live Temperatures
@@ -241,41 +294,6 @@ struct MenuBarPopoverView: View {
                 .padding(.vertical, 8)
                 .padding(.horizontal, 10)
                 .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-
-                // Quick Controls
-                HStack(spacing: 8) {
-                    if (printer.status.state ?? "").lowercased() == "paused" {
-                        Button(action: { printer.resumePrint() }) {
-                            Label("Resume", systemImage: "play.fill").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                        .controlSize(.regular)
-                        .disabled(!printer.hasActiveJob)
-                    } else {
-                        Button(action: { printer.pausePrint() }) {
-                            Label("Pause", systemImage: "pause.fill").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.orange)
-                        .controlSize(.regular)
-                        .disabled(!printer.hasActiveJob)
-                    }
-
-                    Button(role: .destructive, action: { confirmStop = true }) {
-                        Label("Stop", systemImage: "stop.fill").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .controlSize(.regular)
-                    .disabled(!printer.hasActiveJob)
-                    .alert("Stop current print?", isPresented: $confirmStop) {
-                        Button("Cancel", role: .cancel) {}
-                        Button("Stop Print", role: .destructive) { printer.stopPrint() }
-                    } message: {
-                        Text("This will cancel the active print job.")
-                    }
-                }
 
                 // Light Toggle
                 HStack {
