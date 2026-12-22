@@ -1,37 +1,56 @@
 # 3D Print
 
-Native macOS desktop application for monitoring and controlling an Elegoo Centauri Carbon 2 over LAN, with live IP camera viewing and `.gcode` upload.
+Native macOS app for monitoring and controlling an Elegoo Centauri Carbon 2 over the local network. It includes a live camera view, `.gcode` upload, a menu bar widget and a built-in MCP server for AI assistants.
+
+## Requirements
+
+- macOS 27 or later
+- Xcode Command Line Tools (`swiftc`, Swift 6)
+- No third-party packages: the app uses system frameworks only (SwiftUI, AppKit, Network, CryptoKit, ImageIO)
 
 ## Download
 
-Prebuilt and signed with **VISIOSOFT TEKNOLOJI ANONIM SIRKETI** Developer ID:
-
-- `dist/3D-Print.dmg`
-
-Open the DMG and drag **3D Print.app** into **Applications**.
+Signed and notarized builds are published as `dist/3D-Print.dmg`. Open the DMG and drag **3D Print.app** into **Applications**.
 
 ## Build from Source
-
-Requires macOS 13+ with Xcode Command Line Tools (`swiftc`):
 
 ```bash
 bash build.sh
 open "build/3D Print.app"
 ```
 
+`build.sh` compiles every file under `Sources/` for macOS 27, packages the app and DMG, and signs and notarizes them when the signing identity and notary profile are available. Override them with `SIGN_IDENTITY` and `NOTARY_PROFILE`.
+
 ## Setup
 
-- **External Camera:** Store the camera password once in the macOS Keychain:
+- **Printer:** click the Wi-Fi button in the header and enter the printer IP address, serial number and LAN access code (`Settings → Network → LAN Only Mode` on the printer). Nothing is pre-filled.
+- **Camera:** the printer's internal camera works out of the box. For external Hikvision, Dahua or custom RTSP cameras, open the camera manager from the camera bar. Camera passwords can also be stored in the macOS Keychain:
   ```bash
   security add-generic-password -U -s filament-camera -a admin -w
   ```
-- **Printer LAN Control:** Click the Wi-Fi icon in the header and enter the printer IP, serial number, and LAN Access Code (`Settings → Network → LAN Only Mode / Access Code`).
+- **Environment overrides:** `PRINTER_IP`, `PRINTER_SN`, `PRINTER_ACCESS_CODE` and `CAMERA_PASSWORD` take precedence over saved settings.
 
-## MCP Server (AI Assistant Integration)
+## Architecture
 
-3D Print includes a built-in stdio **Model Context Protocol (MCP)** server (`--mcp`) so AI assistants (Claude Desktop, Cursor, Antigravity, etc.) can monitor prints, capture live camera images, and upload/start `.gcode` prints.
+```
+Sources/
+  main.swift                 entry point: GUI, or MCP server with --mcp
+  App/                       AppDelegate, main menu
+  Domain/                    models and pure logic: status parser, commands, settings, formatting
+  Services/                  MQTT client, file server, camera streaming, process runner
+  ViewModels/                printer, upload, camera and console state (@MainActor)
+  MCP/                       stdio MCP server, tool definitions, printer bridge
+  Views/                     SwiftUI: design system, inspector tabs, camera, console, menu bar
+```
 
-Add this to your AI client's MCP configuration (or click **MCP** in the app's bottom-right footer to copy it):
+- The app and the MCP server share one `CC2Client` and one `PrinterStatus` parser.
+- Every printer command is a typed `PrinterCommand`; requests are correlated with the printer's responses, so both the UI and MCP report real confirmation or failure.
+- Views are plain SwiftUI over observable view models. Loading states use skeleton placeholders, and the interface follows the system appearance, Reduce Motion and VoiceOver.
+- Camera access shells out to `curl` and optionally `ffmpeg`: `curl` provides digest authentication and unbuffered MJPEG streaming without third-party dependencies.
+
+## MCP Server
+
+The app contains a stdio [Model Context Protocol](https://modelcontextprotocol.io) server. Click **MCP** in the app footer to copy this configuration, or add it manually to Claude Desktop, Cursor or any MCP client:
 
 ```json
 {
@@ -44,14 +63,19 @@ Add this to your AI client's MCP configuration (or click **MCP** in the app's bo
 }
 ```
 
-### Available MCP Tools
-- `get_printer_status` — Live-only printer state (`null` when offline/unknown), active print progress, layers, temperatures, fans, position, 4-slot CANVAS status, storage, and alerts.
-- `capture_camera_image` — Capture a live JPEG snapshot from the external IP camera (`source: "external"`) or CC2 internal camera (`source: "cc2"`), returned directly as an MCP image block (with optional `save_path`).
-- `upload_and_print_gcode` — Upload a `.gcode` file over LAN and optionally start printing on a chosen 4-slot CANVAS tray (`slot: 0..3`, `auto_bed_leveling`, `start_immediately`).
-- `control_print_job` — `pause`, `resume`, `stop`, or `emergency_stop`.
-- `set_printer_controls` — Adjust nozzle/bed target temperatures, speed mode, overhead light, and cooling fan speeds.
-- `move_printer_axes` — Home axes (`1026`) or jog X/Y/Z in mm (`1027`).
-- `manage_canvas_filament` — Control the 4-slot CANVAS unit: `refresh` (`2005`), `load` (`2001`), `unload` (`2002`), `edit` (`2003`), and `auto_refill` (`2004`).
-- `manage_printer_files` — `list` (`1044`/`1048`), `start` (`1020`), or `delete` (`1047`) local files on the printer.
-- `run_printer_calibration` — Run `auto_level` (`1032`), `vibration` (`1033`), `pid` (`1034`), or `self_check` (`1035`).
-- `configure_printer_connection` — Update and persist printer IP, serial number, or LAN access code.
+Control tools wait for the printer's response and report its confirmation or error. If the printer does not answer in time, the result says so and suggests verifying with `get_printer_status`.
+
+### Tools
+
+| Tool | Purpose |
+| --- | --- |
+| `get_printer_status` | Live state, print progress, layers, temperatures, fans, position, CANVAS slots, storage and alerts. Unknown values are `null`. |
+| `capture_camera_image` | JPEG snapshot from the internal camera (`source: "cc2"`) or a configured external camera (`source: "external"`, optional `camera_name`), with optional `save_path`. |
+| `upload_and_print_gcode` | Upload a `.gcode` file over the LAN and optionally start it (`slot` 0–3, `auto_bed_leveling`, `start_immediately`). |
+| `control_print_job` | `pause`, `resume`, `stop` or `emergency_stop`. |
+| `set_printer_controls` | Nozzle and bed targets, speed mode, light and fan speeds. |
+| `move_printer_axes` | `home` axes or `move` X/Y/Z by a distance in millimetres. |
+| `manage_canvas_filament` | `refresh`, `load`, `unload`, `edit` or `auto_refill` for the CANVAS unit. |
+| `manage_printer_files` | `list`, `start` or `delete` files stored on the printer. |
+| `run_printer_calibration` | `auto_level`, `vibration`, `pid` or `self_check`. |
+| `configure_printer_connection` | Update and persist printer IP, serial number or access code. |

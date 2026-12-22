@@ -11,6 +11,7 @@ RESOURCES="$CONTENTS/Resources"
 DMG_PATH="$BUILD_DIR/3D-Print.dmg"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application: VISIOSOFT TEKNOLOJI ANONIM SIRKETI (TJUL8932F9)}"
 NOTARY_PROFILE="${NOTARY_PROFILE-visiosoft-notary}"
+DEPLOYMENT_TARGET="27.0"
 
 rm -rf "$APP_DIR" "$DMG_PATH"
 mkdir -p "$MACOS" "$RESOURCES"
@@ -41,7 +42,7 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>27.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
@@ -57,25 +58,29 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
 </plist>
 EOF
 
+SOURCES=()
+while IFS= read -r source; do
+    SOURCES+=("$source")
+done < <(find "$DIR/Sources" -name '*.swift' | sort)
+
 swiftc \
     -O \
+    -swift-version 6 \
+    -target "$(uname -m)-apple-macos$DEPLOYMENT_TARGET" \
     -framework AppKit \
     -framework SwiftUI \
-    -framework Security \
     -framework Network \
     -framework CryptoKit \
     -framework UniformTypeIdentifiers \
-    "$DIR/CameraClient.swift" \
-    "$DIR/CameraManager.swift" \
-    "$DIR/MQTTClient.swift" \
-    "$DIR/DeveloperConsole.swift" \
-    "$DIR/MCPServer.swift" \
-    "$DIR/CanvasViews.swift" \
-    "$DIR/MenuBarWidget.swift" \
-    "$DIR/main.swift" \
+    "${SOURCES[@]}" \
     -o "$MACOS/$APP_NAME"
 
+CAN_SIGN=false
 if security find-identity -v -p codesigning | grep -Fq "$SIGN_IDENTITY"; then
+    CAN_SIGN=true
+fi
+
+if $CAN_SIGN; then
     codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_DIR"
     codesign --verify --deep --strict "$APP_DIR"
     echo "Signed app with: $SIGN_IDENTITY"
@@ -95,7 +100,7 @@ hdiutil create \
     -format UDZO \
     "$DMG_PATH" >/dev/null
 
-if security find-identity -v -p codesigning | grep -Fq "$SIGN_IDENTITY"; then
+if $CAN_SIGN; then
     codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG_PATH"
     codesign --verify --strict "$DMG_PATH"
     echo "Signed DMG with: $SIGN_IDENTITY"

@@ -1,0 +1,54 @@
+import Foundation
+
+struct PrinterSettings: Equatable {
+    var ip = ""
+    var serialNumber = ""
+    var accessCode = ""
+
+    var trimmed: PrinterSettings {
+        PrinterSettings(
+            ip: ip.trimmingCharacters(in: .whitespacesAndNewlines),
+            serialNumber: serialNumber.trimmingCharacters(in: .whitespacesAndNewlines),
+            accessCode: accessCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
+    var isComplete: Bool {
+        let settings = trimmed
+        return !settings.ip.isEmpty && !settings.serialNumber.isEmpty && !settings.accessCode.isEmpty
+    }
+
+    var missingFieldsMessage: String? {
+        isComplete ? nil : "Enter the printer IP address, serial number and LAN access code."
+    }
+}
+
+enum PrinterSettingsStore {
+    private enum Key {
+        static let ip = "cc2.printerIP"
+        static let serialNumber = "cc2.printerSN"
+        static let accessCode = "cc2.accessCode"
+    }
+
+    private enum EnvironmentKey {
+        static let ip = "PRINTER_IP"
+        static let serialNumber = "PRINTER_SN"
+        static let accessCode = "PRINTER_ACCESS_CODE"
+    }
+
+    static func load(environment: [String: String] = [:]) -> PrinterSettings {
+        let defaults = UserDefaults.standard
+        return PrinterSettings(
+            ip: environment[EnvironmentKey.ip] ?? defaults.string(forKey: Key.ip) ?? "",
+            serialNumber: environment[EnvironmentKey.serialNumber] ?? defaults.string(forKey: Key.serialNumber) ?? "",
+            accessCode: environment[EnvironmentKey.accessCode] ?? defaults.string(forKey: Key.accessCode) ?? ""
+        )
+    }
+
+    static func save(_ settings: PrinterSettings) {
+        let defaults = UserDefaults.standard
+        defaults.set(settings.ip, forKey: Key.ip)
+        defaults.set(settings.serialNumber, forKey: Key.serialNumber)
+        defaults.set(settings.accessCode, forKey: Key.accessCode)
+    }
+}
