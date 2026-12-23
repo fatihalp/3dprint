@@ -46,7 +46,7 @@ struct ConnectionSheet: View {
 
             if let message = printer.linkMessage, !message.isEmpty {
                 HStack(spacing: Spacing.xs) {
-                    if isBusy {
+                    if isBusy || printer.isSearching {
                         ProgressView().controlSize(.small)
                     } else {
                         Image(systemName: printer.isConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
@@ -62,8 +62,8 @@ struct ConnectionSheet: View {
 
             HStack(spacing: Spacing.sm) {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
-                if printer.isConnected || isBusy {
-                    Button(isBusy ? "Cancel" : "Disconnect", role: .destructive) { printer.disconnect() }
+                if printer.isConnected || isBusy || printer.isSearching {
+                    Button(isBusy || printer.isSearching ? "Cancel" : "Disconnect", role: .destructive) { printer.disconnect() }
                 }
                 Spacer()
                 Button { printer.connect() } label: {

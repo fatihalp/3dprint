@@ -51,4 +51,11 @@ enum PrinterSettingsStore {
         defaults.set(settings.serialNumber, forKey: Key.serialNumber)
         defaults.set(settings.accessCode, forKey: Key.accessCode)
     }
+
+    /// Stores a rediscovered address without touching credentials, which may come from the environment.
+    static func updateIP(_ ip: String, forSerialNumber serialNumber: String) {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: Key.serialNumber) == serialNumber else { return }
+        defaults.set(ip, forKey: Key.ip)
+    }
 }

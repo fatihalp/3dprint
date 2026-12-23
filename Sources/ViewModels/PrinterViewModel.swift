@@ -16,6 +16,7 @@ final class PrinterViewModel: ObservableObject {
     }
 
     private static let feedbackDuration: Duration = .seconds(3)
+    private static let searchInterval: Duration = .seconds(5)
     private static let slicerURL = URL(fileURLWithPath: "/Applications/ElegooSlicer.app")
     static let fallbackName = "Centauri Carbon 2"
 
@@ -23,6 +24,7 @@ final class PrinterViewModel: ObservableObject {
     @Published var sheet: Sheet?
     @Published private(set) var link = LinkState.disconnected
     @Published private(set) var linkMessage: String?
+    @Published private(set) var isSearching = false
     @Published private(set) var registration = SessionRegistration.pending
     @Published private(set) var status = PrinterStatus()
     @Published private(set) var jobThumbnail: NSImage?
@@ -30,8 +32,11 @@ final class PrinterViewModel: ObservableObject {
 
     let console = CommandConsole()
     private(set) var lastStatusAt: Date?
+    var onConnected: (() -> Void)?
 
     private let client = CC2Client()
+    private var activeSettings: PrinterSettings?
+    private var searchTask: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
     private var thumbnailRequestedFor: String?
 
@@ -63,6 +68,7 @@ final class PrinterViewModel: ObservableObject {
     }
 
     func stop() {
+        cancelSearch()
         client.disconnect()
     }
 
@@ -70,16 +76,65 @@ final class PrinterViewModel: ObservableObject {
         guard let missing = settings.missingFieldsMessage else {
             let normalized = settings.trimmed
             settings = normalized
-            PrinterSettingsStore.save(normalized)
-            link = .connecting
-            linkMessage = "Connecting to \(normalized.ip)…"
-            client.connect(normalized)
+            open(normalized)
             return
         }
         linkMessage = missing
     }
 
+    private func open(_ target: PrinterSettings) {
+        cancelSearch()
+        activeSettings = target
+        PrinterSettingsStore.save(target)
+        link = .connecting
+        linkMessage = "Connecting to \(target.ip)…"
+        client.connect(target)
+    }
+
+    /// Looks the printer up by serial number until it answers, then reconnects at whatever address it has now.
+    private func recover(_ target: PrinterSettings, reason: String, isRejection: Bool) {
+        cancelSearch()
+        isSearching = true
+        linkMessage = "\(reason) Searching the network for the printer…"
+        searchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let ip = await PrinterDiscovery.locate(serialNumber: target.serialNumber)
+                guard !Task.isCancelled else { return }
+                if let ip, ip != target.ip {
+                    self?.reopen(target, at: ip)
+                    return
+                }
+                if ip != nil, isRejection {
+                    self?.isSearching = false
+                    self?.linkMessage = reason
+                    return
+                }
+                try? await Task.sleep(for: Self.searchInterval)
+                guard !Task.isCancelled else { return }
+                if ip != nil {
+                    self?.open(target)
+                    return
+                }
+            }
+        }
+    }
+
+    private func reopen(_ target: PrinterSettings, at ip: String) {
+        // Only the address is replaced, so edits in progress in the connection sheet survive.
+        if settings.ip == target.ip { settings.ip = ip }
+        var updated = target
+        updated.ip = ip
+        open(updated)
+    }
+
+    private func cancelSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        isSearching = false
+    }
+
     func disconnect() {
+        cancelSearch()
         client.disconnect()
         resetSession(message: "Disconnected")
     }
@@ -136,6 +191,7 @@ final class PrinterViewModel: ObservableObject {
             linkMessage = "Connected"
             if sheet == .connection { sheet = nil }
             announce("Connected to printer")
+            onConnected?()
         case .registration(let result):
             registration = result
             if let message = result.rejectionMessage {
@@ -143,8 +199,11 @@ final class PrinterViewModel: ObservableObject {
             } else if result == .accepted {
                 announce("Control session registered")
             }
-        case .disconnected(let reason):
-            resetSession(message: reason ?? "Disconnected")
+        case .disconnected(let reason, let isRejection):
+            guard link != .disconnected else { return }
+            let message = reason ?? "Disconnected"
+            resetSession(message: message)
+            if let activeSettings { recover(activeSettings, reason: message, isRejection: isRejection) }
         case .status(let payload, let rawText):
             console.updateStatusPayload(rawText)
             absorb(payload)

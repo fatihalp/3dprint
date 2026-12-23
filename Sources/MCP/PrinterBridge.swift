@@ -110,7 +110,7 @@ final class PrinterBridge: @unchecked Sendable {
         client.disconnect()
         let error = await connectIfNeeded()
         return [
-            "printer_ip": settings.ip,
+            "printer_ip": state.withLock { $0.settings.ip },
             "printer_sn": settings.serialNumber,
             "access_code_configured": !settings.accessCode.isEmpty,
             "connected": error == nil,
@@ -266,10 +266,10 @@ final class PrinterBridge: @unchecked Sendable {
 
     func captureImage(_ request: CaptureRequest) async throws -> (data: Data, caption: String) {
         let camera = try selectCamera(for: request)
-        let printerIP = state.withLock { $0.settings.ip }
         if camera.brand == .cc2Internal, await connectIfNeeded() == nil {
             PrinterCommand.webcam(enabled: true).forEach { client.send($0) }
         }
+        let printerIP = state.withLock { $0.settings.ip }
         let data = try await SnapshotService.capture(from: camera, printerHost: printerIP)
         return (data, caption(for: data, camera: camera, savePath: request.savePath))
     }
@@ -342,9 +342,21 @@ final class PrinterBridge: @unchecked Sendable {
         guard settings.isComplete else {
             return "Printer connection is not configured. Use configure_printer_connection or set it in the 3D Print app."
         }
+        guard let error = await attemptConnection(settings.trimmed) else { return nil }
+
+        // The printer may have been given a new address, so look it up by serial number and retry once.
+        var relocated = settings.trimmed
+        guard let ip = await PrinterDiscovery.locate(serialNumber: relocated.serialNumber), ip != relocated.ip else { return error }
+        relocated.ip = ip
+        state.withLock { $0.settings.ip = ip }
+        PrinterSettingsStore.updateIP(ip, forSerialNumber: relocated.serialNumber)
+        return await attemptConnection(relocated)
+    }
+
+    private func attemptConnection(_ settings: PrinterSettings) async -> String? {
         await withCheckedContinuation { continuation in
             state.withLock { $0.connectWaiters.append(continuation) }
-            client.connect(settings.trimmed)
+            client.connect(settings)
         }
         return state.withLock { state in
             state.isConnected ? nil : state.disconnectReason ?? "Printer at \(settings.ip) did not respond. Verify it is powered on and LAN Only Mode is enabled."
@@ -358,7 +370,7 @@ final class PrinterBridge: @unchecked Sendable {
                 state.isConnected = true
                 state.disconnectReason = nil
             }
-        case .disconnected(let reason):
+        case .disconnected(let reason, _):
             resumeWaiters { state in
                 state.isConnected = false
                 state.status = PrinterStatus()

@@ -29,10 +29,10 @@ final class CC2Client: @unchecked Sendable {
                 guard let self, let session, self.session === session else { return }
                 self.handle(topic: topic, payload: payload, in: session)
             }
-            session.transport.onClosed = { [weak self, weak session] reason in
+            session.transport.onClosed = { [weak self, weak session] reason, isRejection in
                 guard let self, let session, self.session === session else { return }
                 self.tearDownSession()
-                self.onEvent?(.disconnected(reason))
+                self.onEvent?(.disconnected(reason, isRejection: isRejection))
             }
             session.transport.open()
         }

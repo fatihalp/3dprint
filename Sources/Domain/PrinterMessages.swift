@@ -95,7 +95,8 @@ struct SentCommand {
 enum CC2Event: @unchecked Sendable {
     case connected
     case registration(SessionRegistration)
-    case disconnected(String?)
+    /// `isRejection` means the printer refused the credentials or session, so retrying the same address is pointless.
+    case disconnected(String?, isRejection: Bool)
     case status(JSONObject, rawText: String)
     case response(RPCResponse)
     case traffic(TrafficEntry)

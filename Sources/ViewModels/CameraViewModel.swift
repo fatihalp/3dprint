@@ -3,75 +3,129 @@ import Foundation
 
 @MainActor
 final class CameraViewModel: ObservableObject {
-    enum Phase: Equatable {
-        case connecting
-        case live
-        case paused
-        case failed(String)
-        case needsPassword
-    }
-
     static let refreshIntervals: [Double] = [0.5, 1, 2, 5]
     private static let toastDuration: Duration = .seconds(2.8)
 
     @Published private(set) var cameras: [CameraProfile]
     @Published private(set) var selectedID: UUID?
-    @Published private(set) var phase = Phase.connecting
-    @Published private(set) var image: NSImage?
-    @Published private(set) var lastFrameAt: Date?
+    @Published private(set) var focusedID: UUID?
+    @Published private(set) var isPaused = false
     @Published private(set) var toast: String?
+    @Published private var preferences: [UUID: CameraTilePreference]
     @Published var refreshInterval = 1.0
     @Published var fillsFrame = false
     @Published var isManagerPresented = false
-    @Published var passwordDraft = ""
 
     private let repository = CameraRepository()
-    private let stream = MJPEGStream()
     private let printerHost: @MainActor () -> String
-    private var feedTask: Task<Void, Never>?
-    private var feedGeneration = 0
-    private var latestJPEG: Data?
+    private var feeds: [UUID: CameraFeed] = [:]
     private var toastTask: Task<Void, Never>?
 
     init(printerHost: @escaping @MainActor () -> String) {
         self.printerHost = printerHost
         let profiles = repository.loadProfiles()
         cameras = profiles
+        preferences = repository.loadTilePreferences()
         let savedID = repository.loadSelectedID()
         selectedID = profiles.contains { $0.id == savedID } ? savedID : profiles.first?.id
+        profiles.forEach { feeds[$0.id] = makeFeed($0) }
     }
 
     var activeCamera: CameraProfile? {
         cameras.first { $0.id == selectedID } ?? cameras.first
     }
 
-    var canSaveSnapshot: Bool { image != nil }
+    /// Cameras that currently deliver a picture, in wall order.
+    var wall: [CameraProfile] {
+        cameras.filter { !isHidden($0.id) && feed(for: $0.id).hasPicture }
+    }
+
+    /// Cameras that are hidden, still connecting or unavailable.
+    var offWall: [CameraProfile] {
+        cameras.filter { isHidden($0.id) || !feed(for: $0.id).hasPicture }
+    }
+
+    /// The enlarged camera, or nil when the whole wall is shown.
+    var focusedCamera: CameraProfile? {
+        wall.first { $0.id == focusedID }
+    }
+
+    var hasMixedSizes: Bool { Set(wall.map { size(of: $0.id) }).count > 1 }
+
+    func feed(for id: UUID) -> CameraFeed {
+        if let feed = feeds[id] { return feed }
+        let feed = makeFeed(cameras.first { $0.id == id } ?? .cc2Internal())
+        feeds[id] = feed
+        return feed
+    }
+
+    func size(of id: UUID) -> CameraTileSize { preferences[id]?.size ?? .medium }
+    func isHidden(_ id: UUID) -> Bool { preferences[id]?.isHidden ?? false }
+
+    // MARK: Feeds
 
     func start() {
-        restartFeed()
+        isPaused = false
+        cameras.filter { !isHidden($0.id) }.forEach { feed(for: $0.id).start() }
     }
 
     func stop() {
-        cancelFeed()
+        feeds.values.forEach { $0.stop() }
     }
 
-    func refresh() {
-        restartFeed()
+    func retry(_ id: UUID) {
+        feed(for: id).start()
+    }
+
+    func printerDidConnect() {
+        feeds.values.forEach { $0.printerDidConnect() }
     }
 
     func togglePause() {
-        if phase == .paused {
-            restartFeed()
+        if isPaused {
+            start()
         } else {
-            cancelFeed()
-            phase = .paused
+            isPaused = true
+            cameras.filter { !isHidden($0.id) }.forEach { feed(for: $0.id).pause() }
         }
     }
 
-    func select(_ id: UUID) {
-        guard id != selectedID else { return }
-        activate(id)
+    // MARK: Wall layout
+
+    func setSize(_ size: CameraTileSize, for id: UUID) {
+        updatePreference(id) { $0.size = size }
     }
+
+    func equalizeSizes() {
+        cameras.forEach { camera in updatePreference(camera.id) { $0.size = .medium } }
+    }
+
+    func setHidden(_ isHidden: Bool, for id: UUID) {
+        updatePreference(id) { $0.isHidden = isHidden }
+        if isHidden {
+            if focusedID == id { focusedID = nil }
+            feed(for: id).stop()
+        } else {
+            feed(for: id).start()
+        }
+    }
+
+    func focus(_ id: UUID?) {
+        focusedID = id
+        guard let id else { return }
+        selectedID = id
+        repository.saveSelectedID(id)
+    }
+
+    func swap(_ first: UUID, _ second: UUID) {
+        guard first != second,
+              let from = cameras.firstIndex(where: { $0.id == first }),
+              let to = cameras.firstIndex(where: { $0.id == second }) else { return }
+        cameras.swapAt(from, to)
+        repository.save(cameras)
+    }
+
+    // MARK: Profiles
 
     func save(_ profile: CameraProfile) {
         if let index = cameras.firstIndex(where: { $0.id == profile.id }) {
@@ -80,120 +134,59 @@ final class CameraViewModel: ObservableObject {
             cameras.append(profile)
         }
         repository.save(cameras)
-        activate(profile.id)
+        selectedID = profile.id
+        repository.saveSelectedID(profile.id)
+        updatePreference(profile.id) { $0.isHidden = false }
+        let feed = feed(for: profile.id)
+        feed.update(profile)
+        feed.start()
     }
 
     func delete(_ id: UUID) {
         guard cameras.count > 1 else { return }
+        feeds.removeValue(forKey: id)?.stop()
         cameras.removeAll { $0.id == id }
         repository.save(cameras)
-        if selectedID == id { activate(cameras.first?.id) }
+        preferences[id] = nil
+        repository.save(preferences)
+        if focusedID == id { focusedID = nil }
+        if selectedID == id {
+            selectedID = cameras.first?.id
+            repository.saveSelectedID(selectedID)
+        }
     }
 
-    func submitPassword() {
-        guard !passwordDraft.isEmpty, var camera = activeCamera else { return }
-        camera.password = passwordDraft
-        passwordDraft = ""
-        save(camera)
+    func signIn(_ id: UUID, password: String) {
+        guard !password.isEmpty, var profile = cameras.first(where: { $0.id == id }) else { return }
+        profile.password = password
+        save(profile)
     }
 
-    func saveSnapshot() {
-        guard let data = latestJPEG,
+    func saveSnapshot(of id: UUID) {
+        guard let camera = cameras.first(where: { $0.id == id }), let data = feed(for: id).latestJPEG,
               let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return }
-        let url = downloads.appendingPathComponent("printer_cam_\(Format.fileStamp(Date())).jpg")
+        let name = camera.name.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: "_")
+        let url = downloads.appendingPathComponent("printer_cam_\(name)_\(Format.fileStamp(Date())).jpg")
         do {
             try data.write(to: url)
-            showToast("Saved to Downloads")
+            showToast("\(camera.name) saved to Downloads")
         } catch {
             showToast("Save failed: \(error.localizedDescription)")
         }
     }
 
-    private func activate(_ id: UUID?) {
-        selectedID = id
-        repository.saveSelectedID(id)
-        image = nil
-        latestJPEG = nil
-        restartFeed()
-    }
-
-    private func restartFeed() {
-        cancelFeed()
-        guard let camera = activeCamera else {
-            phase = .failed("No camera configured.")
-            return
-        }
-        phase = .connecting
-        if camera.brand == .cc2Internal {
-            startStream(camera)
-        } else {
-            startPolling(camera)
-        }
-    }
-
-    private func cancelFeed() {
-        feedGeneration += 1
-        feedTask?.cancel()
-        feedTask = nil
-        stream.stop()
-    }
-
-    private func startStream(_ camera: CameraProfile) {
-        let urlString = camera.streamURL(printerHost: printerHost())
-        guard let url = URL(string: urlString) else {
-            phase = .failed(CameraError.invalidURL(urlString).localizedDescription)
-            return
-        }
-        let generation = feedGeneration
-        stream.start(
-            url: url,
-            onFrame: { [weak self] jpeg in
-                guard let image = FrameDecoder.image(from: jpeg) else { return }
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(image, jpeg: jpeg, generation: generation) } }
-            },
-            onFailure: { [weak self] message in
-                DispatchQueue.main.async { MainActor.assumeIsolated { self?.fail(CameraError.streamFailed(message), generation: generation) } }
-            }
+    private func makeFeed(_ profile: CameraProfile) -> CameraFeed {
+        CameraFeed(
+            profile: profile,
+            printerHost: printerHost,
+            refreshInterval: { [weak self] in self?.refreshInterval ?? 1 },
+            onPhaseChange: { [weak self] in self?.objectWillChange.send() }
         )
     }
 
-    private func startPolling(_ camera: CameraProfile) {
-        let generation = feedGeneration
-        feedTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                await self.pollOnce(camera, generation: generation)
-                if self.phase == .needsPassword { return }
-                try? await Task.sleep(for: .seconds(max(0.25, self.refreshInterval)))
-            }
-        }
-    }
-
-    private func pollOnce(_ camera: CameraProfile, generation: Int) async {
-        do {
-            let jpeg = try await SnapshotService.capture(from: camera, printerHost: printerHost())
-            guard let image = FrameDecoder.image(from: jpeg) else { throw CameraError.invalidFrame }
-            receive(image, jpeg: jpeg, generation: generation)
-        } catch {
-            fail(error, generation: generation)
-        }
-    }
-
-    private func receive(_ image: NSImage, jpeg: Data, generation: Int) {
-        guard generation == feedGeneration else { return }
-        self.image = image
-        latestJPEG = jpeg
-        lastFrameAt = Date()
-        if phase != .live { phase = .live }
-    }
-
-    private func fail(_ error: Error, generation: Int) {
-        guard generation == feedGeneration, !Task.isCancelled else { return }
-        if case CameraError.missingPassword = error {
-            phase = .needsPassword
-        } else {
-            phase = .failed(error.localizedDescription)
-        }
+    private func updatePreference(_ id: UUID, _ change: (inout CameraTilePreference) -> Void) {
+        change(&preferences[id, default: CameraTilePreference()])
+        repository.save(preferences)
     }
 
     private func showToast(_ message: String) {

@@ -16,7 +16,7 @@ struct MenuBarPopoverView: View {
                     tone: .warning,
                     systemImage: "wifi.slash",
                     title: "Printer offline",
-                    message: "Open the app to connect over LAN."
+                    message: printer.isSearching ? "Searching the network for the printer…" : "Open the app to connect over LAN."
                 )
             }
             Divider()

@@ -94,7 +94,7 @@ struct CameraManagerSheet: View {
                         Button { draft = CameraDraft(profile) } label: {
                             HStack(spacing: Spacing.xs) {
                                 Circle()
-                                    .fill(camera.selectedID == profile.id ? Color.green : Color.secondary.opacity(0.35))
+                                    .fill(camera.feed(for: profile.id).hasPicture ? Color.green : Color.secondary.opacity(0.35))
                                     .frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(profile.name).font(.callout.weight(.semibold)).lineLimit(1)
@@ -163,7 +163,7 @@ struct CameraManagerSheet: View {
                     }
                 }
                 Spacer()
-                Button(draft.id == nil ? "Add & use camera" : "Save & use camera") {
+                Button(draft.id == nil ? "Add camera" : "Save camera") {
                     let profile = draft.profile
                     camera.save(profile)
                     draft = CameraDraft(profile)

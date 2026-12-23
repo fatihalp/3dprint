@@ -23,8 +23,8 @@ open "build/3D Print.app"
 
 ## Setup
 
-- **Printer:** click the Wi-Fi button in the header and enter the printer IP address, serial number and LAN access code (`Settings → Network → LAN Only Mode` on the printer). Nothing is pre-filled.
-- **Camera:** the printer's internal camera works out of the box. For external Hikvision, Dahua or custom RTSP cameras, open the camera manager from the camera bar. Camera passwords can also be stored in the macOS Keychain:
+- **Printer:** click the Wi-Fi button in the header and enter the printer IP address, serial number and LAN access code (`Settings → Network → LAN Only Mode` on the printer). Nothing is pre-filled. If the printer's IP address changes later, the app and the MCP server find it again by serial number (UDP broadcast on port 52700), save the new address and reconnect. The printer must be on the same subnet as the Mac.
+- **Camera:** every camera that connects appears on the camera wall. Double-click a tile to enlarge it (Esc returns), use − / + to change its size, drag tiles to swap them, or hide a camera from its menu; the layout is remembered. The printer's internal camera works out of the box. For external Hikvision, Dahua or custom RTSP cameras, open the camera manager from the camera bar. Camera passwords can also be stored in the macOS Keychain:
   ```bash
   security add-generic-password -U -s filament-camera -a admin -w
   ```

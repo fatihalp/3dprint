@@ -24,6 +24,12 @@ enum CameraError: LocalizedError {
         case .streamFailed(let message): return message
         }
     }
+
+    /// True when the password is missing or the camera refused it.
+    static func isAuthenticationFailure(_ error: Error) -> Bool {
+        if case CameraError.missingPassword = error { return true }
+        return (error as? ProcessFailure)?.diagnostics.contains("error: 401") ?? false
+    }
 }
 
 enum SnapshotService {

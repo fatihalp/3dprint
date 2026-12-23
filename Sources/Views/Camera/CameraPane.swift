@@ -2,208 +2,206 @@ import SwiftUI
 
 struct CameraPane: View {
     @ObservedObject var camera: CameraViewModel
-    @State private var isHovering = false
 
-    private var isCC2Camera: Bool { camera.activeCamera?.brand == .cc2Internal }
-
-    private var statusTone: Tone {
-        switch camera.phase {
-        case .live: return .positive
-        case .connecting: return .info
-        case .paused, .needsPassword: return .warning
-        case .failed: return .critical
-        }
-    }
-
-    private var statusText: String {
-        switch camera.phase {
-        case .live: return "Live"
-        case .connecting: return "Connecting"
-        case .paused: return "Paused"
-        case .needsPassword: return "Locked"
-        case .failed: return "Error"
-        }
-    }
+    /// Keeps tiles clear of the window's traffic-light buttons.
+    private static let titlebarInset: CGFloat = 32
 
     var body: some View {
-        ZStack {
-            Color.black
-            feed
-            VStack {
-                HStack {
-                    Spacer()
-                    liveBadge
-                }
-                Spacer()
-                if let toast = camera.toast {
-                    Text(toast)
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, Spacing.sm)
-                        .padding(.vertical, Spacing.xs)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .transition(.opacity)
-                }
-                controlBar
+        VStack(spacing: Spacing.xs) {
+            if camera.wall.isEmpty {
+                CameraEmptyState(camera: camera).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                CameraWall(camera: camera)
             }
-            .padding(Spacing.md)
+            footer
         }
+        .padding(.top, Self.titlebarInset)
+        .padding([.horizontal, .bottom], Spacing.xs)
+        .background(Color.black)
+        .overlay(alignment: .top) { toast.padding(.top, Self.titlebarInset + Spacing.sm) }
         .environment(\.colorScheme, .dark)
-        .onHover { hovering in withAnimation(.easeInOut(duration: 0.2)) { isHovering = hovering } }
     }
 
     @ViewBuilder
-    private var feed: some View {
-        if let image = camera.image {
-            Image(nsImage: image)
-                .resizable()
-                .aspectRatio(contentMode: camera.fillsFrame ? .fill : .fit)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                .accessibilityLabel("Printer camera feed")
-        } else {
-            switch camera.phase {
-            case .needsPassword:
-                PasswordPrompt(camera: camera)
-            case .failed(let message):
-                CameraErrorState(message: message) { camera.refresh() }
-            case .connecting, .live, .paused:
-                CameraSkeleton(isPaused: camera.phase == .paused)
-            }
+    private var toast: some View {
+        if let message = camera.toast {
+            Text(message)
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, Spacing.sm)
+                .padding(.vertical, Spacing.xs)
+                .background(.ultraThinMaterial, in: Capsule())
+                .transition(.opacity)
         }
     }
 
-    private var liveBadge: some View {
+    private var footer: some View {
         HStack(spacing: Spacing.xs) {
-            Circle().fill(statusTone.color).frame(width: 7, height: 7)
-            Text(statusText).font(.caption.weight(.medium))
-            if camera.phase == .live, let updated = camera.lastFrameAt {
-                Text(Format.clockWithSeconds(updated)).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Spacing.xxs) {
+                    ForEach(camera.offWall) { profile in
+                        OffWallChip(camera: camera, profile: profile, feed: camera.feed(for: profile.id))
+                    }
+                }
             }
+            controlBar
         }
-        .padding(.horizontal, Spacing.sm)
-        .padding(.vertical, Spacing.xs - 2)
-        .background(.ultraThinMaterial, in: Capsule())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Camera status: \(statusText)")
+        .frame(height: 32)
     }
 
     private var controlBar: some View {
-        HStack(spacing: Spacing.xxs) {
-            ForEach(camera.cameras) { profile in
-                chip(profile.name, isActive: camera.selectedID == profile.id) { camera.select(profile.id) }
+        HStack(spacing: 0) {
+            if camera.focusedCamera != nil {
+                Button { camera.focus(nil) } label: { Label("All cameras", systemImage: "square.grid.2x2").font(.caption.weight(.medium)) }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, Spacing.xs)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Show all cameras (Esc)")
+            } else if camera.hasMixedSizes {
+                IconButton(systemImage: "square.grid.2x2", label: "Make all cameras the same size") { camera.equalizeSizes() }
             }
-            IconButton(systemImage: "plus.circle", label: "Manage cameras") { camera.isManagerPresented = true }
-            Divider().frame(height: 14).padding(.horizontal, Spacing.xxs)
-
-            if !isCC2Camera {
-                ForEach(CameraViewModel.refreshIntervals, id: \.self) { seconds in
-                    chip(seconds < 1 ? "\(seconds)s" : "\(Int(seconds))s", isActive: camera.refreshInterval == seconds) {
-                        camera.refreshInterval = seconds
-                    }
-                }
-                Divider().frame(height: 14).padding(.horizontal, Spacing.xxs)
-            }
-
-            IconButton(systemImage: camera.phase == .paused ? "play.fill" : "pause.fill", label: camera.phase == .paused ? "Resume" : "Pause") {
+            if camera.cameras.contains(where: { $0.brand != .cc2Internal }) { refreshMenu }
+            IconButton(systemImage: camera.isPaused ? "play.fill" : "pause.fill", label: camera.isPaused ? "Resume all cameras" : "Pause all cameras") {
                 camera.togglePause()
             }
-            IconButton(systemImage: "arrow.clockwise", label: "Refresh") { camera.refresh() }
+            IconButton(systemImage: "arrow.clockwise", label: "Reconnect all cameras") { camera.start() }
             IconButton(
-                systemImage: camera.fillsFrame ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                label: camera.fillsFrame ? "Fit to window" : "Fill window"
+                systemImage: camera.fillsFrame ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward",
+                label: camera.fillsFrame ? "Show whole picture" : "Crop pictures to fill tiles"
             ) { withAnimation(.easeInOut(duration: 0.2)) { camera.fillsFrame.toggle() } }
-            IconButton(systemImage: "camera", label: "Save snapshot", isDisabled: !camera.canSaveSnapshot) { camera.saveSnapshot() }
+            IconButton(systemImage: "slider.horizontal.3", label: "Manage cameras") { camera.isManagerPresented = true }
         }
-        .padding(.horizontal, Spacing.sm)
-        .padding(.vertical, Spacing.xs - 2)
-        .background(.ultraThinMaterial, in: Capsule())
-        .opacity(isHovering || camera.phase != .live ? 1 : 0.45)
+        .fixedSize()
     }
 
-    private func chip(_ title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(isActive ? .semibold : .regular))
-                .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                .padding(.horizontal, Spacing.xs)
-                .padding(.vertical, Spacing.xxs)
-                .background(isActive ? Color.white.opacity(0.18) : .clear, in: Capsule())
-                .contentShape(Capsule())
+    private var refreshMenu: some View {
+        Menu {
+            Picker("Refresh Rate", selection: $camera.refreshInterval) {
+                ForEach(CameraViewModel.refreshIntervals, id: \.self) { Text("Every \($0.formatted()) s").tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("\(camera.refreshInterval.formatted()) s", systemImage: "timer").font(.caption.weight(.medium))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .padding(.horizontal, Spacing.xs)
+        .help("How often external cameras refresh")
+    }
+}
+
+/// A camera without a picture on the wall: hidden, connecting, offline or waiting for a password.
+private struct OffWallChip: View {
+    @ObservedObject var camera: CameraViewModel
+    let profile: CameraProfile
+    @ObservedObject var feed: CameraFeed
+    @State private var isShowingDetails = false
+
+    private var isHidden: Bool { camera.isHidden(profile.id) }
+
+    var body: some View {
+        Button {
+            if isHidden { camera.setHidden(false, for: profile.id) } else { isShowingDetails = true }
+        } label: {
+            HStack(spacing: Spacing.xxs + 2) {
+                if isHidden {
+                    Image(systemName: "eye.slash").imageScale(.small)
+                } else {
+                    Circle().fill(feed.phase.tone.color).frame(width: 6, height: 6)
+                }
+                Text(profile.name).fontWeight(.medium)
+                Text(isHidden ? "Hidden" : feed.phase.label).foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            .lineLimit(1)
+            .padding(.horizontal, Spacing.sm)
+            .padding(.vertical, Spacing.xxs + 1)
+            .background(Color.white.opacity(0.1), in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .help(isHidden ? "Show \(profile.name)" : "Show details")
+        .onChange(of: isHidden) { isShowingDetails = false }
+        .popover(isPresented: $isShowingDetails, arrowEdge: .top) {
+            CameraIssue(camera: camera, profile: profile, feed: feed).padding(Spacing.md).frame(width: 340)
+        }
     }
 }
 
-private struct CameraSkeleton: View {
-    let isPaused: Bool
+private struct CameraIssue: View {
+    @ObservedObject var camera: CameraViewModel
+    let profile: CameraProfile
+    @ObservedObject var feed: CameraFeed
+    @State private var password = ""
 
     var body: some View {
-        ZStack {
-            SkeletonBlock(cornerRadius: 0).opacity(0.5)
-            VStack(spacing: Spacing.sm) {
-                Image(systemName: isPaused ? "pause.circle" : "video")
-                    .font(.system(size: 34, weight: .light))
-                    .foregroundStyle(.secondary)
-                Text(isPaused ? "Camera paused" : "Connecting to camera…")
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            Text(profile.name).font(.headline)
+            switch feed.phase {
+            case .needsPassword:
+                Text("\(profile.trimmedHost) needs the password for \(profile.effectiveUsername).")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                SecureField("Camera password", text: $password).textFieldStyle(.roundedBorder).onSubmit(signIn)
+                actions { Button("Connect", action: signIn).buttonStyle(.borderedProminent).disabled(password.isEmpty) }
+            case .failed(let message):
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Retrying automatically.").font(.caption).foregroundStyle(.secondary)
+                actions { Button("Try now") { camera.retry(profile.id) }.buttonStyle(.borderedProminent) }
+            case .connecting, .live, .reconnecting, .paused:
+                Text(feed.phase.label).font(.callout).foregroundStyle(.secondary)
+                actions { EmptyView() }
             }
         }
-        .accessibilityElement(children: .combine)
     }
-}
 
-private struct CameraErrorState: View {
-    let message: String
-    let retry: () -> Void
+    private func signIn() {
+        camera.signIn(profile.id, password: password)
+        password = ""
+    }
 
-    var body: some View {
-        VStack(spacing: Spacing.md) {
-            Image(systemName: "video.slash").font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
-            Text("Camera unavailable").font(.headline)
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-                .textSelection(.enabled)
-            Button("Try again", action: retry).buttonStyle(.borderedProminent)
+    private func actions(@ViewBuilder primary: () -> some View) -> some View {
+        HStack {
+            Button("Hide camera") { camera.setHidden(true, for: profile.id) }
+            Spacer()
+            primary()
         }
-        .padding(Spacing.lg)
     }
 }
 
-private struct PasswordPrompt: View {
+private struct CameraEmptyState: View {
     @ObservedObject var camera: CameraViewModel
 
+    private var visible: [CameraProfile] { camera.cameras.filter { !camera.isHidden($0.id) } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            HStack(spacing: Spacing.sm) {
-                Image(systemName: "lock.shield").font(.title).foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Camera sign in").font(.title3.weight(.semibold))
-                    Text("\(camera.activeCamera?.trimmedHost ?? "") · \(camera.activeCamera?.effectiveUsername ?? "")")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+        if visible.isEmpty {
+            message("All cameras are hidden", detail: "Select a camera below to show it.", systemImage: "eye.slash")
+        } else if visible.contains(where: { camera.feed(for: $0.id).phase == .connecting }) {
+            ZStack {
+                SkeletonBlock(cornerRadius: Radius.sm).opacity(0.5)
+                message("Connecting to cameras…", detail: nil, systemImage: "video")
             }
-            LabeledField("Password") {
-                SecureField("Camera password", text: $camera.passwordDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit { camera.submitPassword() }
-            }
-            HStack {
-                Spacer()
-                Button("Connect camera") { camera.submitPassword() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(camera.passwordDraft.isEmpty)
-            }
+        } else if visible.count == 1, let only = visible.first {
+            CameraIssue(camera: camera, profile: only, feed: camera.feed(for: only.id))
+                .padding(Spacing.lg)
+                .frame(width: 420)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.lg))
+        } else {
+            message("No camera is available", detail: "Select a camera below to see what went wrong.", systemImage: "video.slash")
         }
-        .controlSize(.large)
-        .padding(Spacing.lg)
-        .frame(width: 420)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Radius.lg))
-        .overlay(RoundedRectangle(cornerRadius: Radius.lg).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+    }
+
+    private func message(_ title: String, detail: String?, systemImage: String) -> some View {
+        VStack(spacing: Spacing.sm) {
+            Image(systemName: systemImage).font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
+            Text(title).font(.headline)
+            if let detail { Text(detail).font(.callout).foregroundStyle(.secondary) }
+        }
+        .accessibilityElement(children: .combine)
     }
 }

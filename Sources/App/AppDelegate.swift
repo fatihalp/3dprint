@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         self.window = window
 
+        printer.onConnected = { [weak camera] in camera?.printerDidConnect() }
         camera.start()
         printer.start()
         menuBar = MenuBarController(printer: printer) { [weak self] in self?.showMainWindow() }
