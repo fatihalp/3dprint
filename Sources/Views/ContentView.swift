@@ -16,7 +16,7 @@ struct ContentView: View {
         HSplitView {
             Group {
                 if navigation.selectedTab == .print && job.hasFile {
-                    PreviewPane(job: job, slotColor: printer.status.slotsByID[job.slot]?.colorHex ?? "")
+                    PreviewPane(job: job, slotColor: printer.status.slot(job.slot)?.colorHex ?? "")
                 } else {
                     CameraPane(camera: camera)
                 }

@@ -1,7 +1,6 @@
 import SceneKit
 import SwiftUI
 
-/// The bed with either the model or the sliced paths up to one layer. `PreviewSceneView` handles the mouse.
 struct BedSceneView: NSViewRepresentable {
     let model: Model?
     let color: NSColor
@@ -33,18 +32,22 @@ struct BedSceneView: NSViewRepresentable {
     @MainActor
     final class Coordinator {
         let scene = BedScene()
-        private var shownModel: Model?
+        private var shownModel: UUID?
+        private var shownColor: NSColor?
         private var shownLayers: UUID?
         private var visibleLayer = 0
         private var hiddenKinds: Set<PathKind> = []
         private var task: Task<Void, Never>?
 
         func update(_ view: BedSceneView) {
-            if view.model?.vertices != shownModel?.vertices {
-                shownModel = view.model
+            if view.model?.id != shownModel {
+                shownModel = view.model?.id
                 scene.show(view.model, color: view.color)
             }
-            scene.paint(view.color)
+            if view.color != shownColor {
+                shownColor = view.color
+                scene.paint(view.color)
+            }
             visibleLayer = view.visibleLayer
             hiddenKinds = view.hiddenKinds
 
@@ -67,7 +70,6 @@ struct BedSceneView: NSViewRepresentable {
     }
 }
 
-/// Bed, part, paths, camera and lights, used by the window and by the MCP preview image.
 @MainActor
 final class BedScene {
     let scene = SCNScene()
@@ -77,7 +79,6 @@ final class BedScene {
     private let paths = SCNNode()
 
     init(angle: PreviewAngle = .front, fieldOfView: CGFloat = 38) {
-        // Printer coordinates are Z up with the origin at the front left corner; SceneKit is Y up.
         let half = CGFloat(PrinterBed.size / 2)
         let printer = SCNNode()
         printer.eulerAngles.x = -.pi / 2
@@ -115,7 +116,7 @@ final class BedScene {
             let layer = SCNNode()
             for line in lines {
                 let node = SCNNode(geometry: line.geometry)
-                node.name = line.kind.title
+                node.name = line.kind.colorName
                 layer.addChildNode(node)
             }
             paths.addChildNode(layer)
@@ -123,7 +124,7 @@ final class BedScene {
     }
 
     func showLayers(_ count: Int, hiding kinds: Set<PathKind> = []) {
-        let hidden = Set(kinds.map(\.title))
+        let hidden = Set(kinds.map(\.colorName))
         part.isHidden = !paths.childNodes.isEmpty
         for (index, layer) in paths.childNodes.enumerated() {
             layer.isHidden = index >= count
@@ -132,7 +133,6 @@ final class BedScene {
         }
     }
 
-    /// The corners of the part, or of the bed while it is empty.
     var contentBounds: [simd_float3] {
         let lines = paths.childNodes.flatMap(\.childNodes)
         let nodes = lines.isEmpty ? (part.geometry == nil ? bed.childNodes : [part]) : lines

@@ -1,6 +1,5 @@
 import SceneKit
 
-/// Lets the buttons over the preview move its camera.
 @MainActor
 final class PreviewCamera: ObservableObject {
     weak var view: PreviewSceneView?
@@ -10,7 +9,6 @@ final class PreviewCamera: ObservableObject {
     func fit() { view?.fit() }
 }
 
-/// Drag turns, right-drag moves, wheel, two fingers and pinch zoom to the pointer, double-click fits the part.
 final class PreviewSceneView: SCNView {
     private static let depthRange: ClosedRange<Float> = 15...1800
     private static let wheelStep = 0.12
@@ -26,7 +24,6 @@ final class PreviewSceneView: SCNView {
         let node: SCNNode
         let target: simd_float3
         let depth: Float
-        /// Half the height of the picture at a distance of one.
         let slope: Float
     }
 
@@ -48,7 +45,6 @@ final class PreviewSceneView: SCNView {
         defaultCameraController.target = SCNVector3(target)
     }
 
-    /// Shrinks everything around the point under the pointer, so that point stays where it is.
     func zoom(by factor: Float, at location: CGPoint? = nil, animated: Bool = true) {
         guard let eye else { return }
         let factor = Self.allowed(eye.depth * factor) / eye.depth
@@ -63,7 +59,6 @@ final class PreviewSceneView: SCNView {
         )
     }
 
-    /// Fills the window with the part and keeps the viewing direction.
     func fit(animated: Bool = true) {
         let corners = contentBounds()
         guard let eye, let first = corners.first else { return }

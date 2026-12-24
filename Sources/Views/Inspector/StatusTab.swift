@@ -30,7 +30,7 @@ struct StatusTab: View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             HStack(spacing: Spacing.sm) {
                 JobThumbnail(image: printer.jobThumbnail, isLoading: status.filename?.isEmpty == false)
-                Text(status.filename ?? "Süren baskı")
+                Text(status.filename ?? String(localized: "Current print"))
                     .font(.headline)
                     .lineLimit(2)
                     .truncationMode(.middle)
@@ -38,9 +38,9 @@ struct StatusTab: View {
             }
             JobProgressBlock(status: status, isPaused: printer.phase.isPaused)
             HStack {
-                Metric(label: "Katman", value: Format.layers(current: status.currentLayer, total: status.totalLayer))
+                Metric(label: "Layer", value: Format.layers(current: status.currentLayer, total: status.totalLayer))
                 Spacer()
-                Metric(label: "Geçen süre", value: status.elapsedSeconds.map(Format.turkishDuration) ?? Format.unavailable, alignment: .trailing)
+                Metric(label: "Elapsed", value: status.elapsedSeconds.map(Format.duration) ?? Format.unavailable, alignment: .trailing)
             }
             PrintControls(printer: printer)
             Divider()
@@ -52,18 +52,18 @@ struct StatusTab: View {
     private var ready: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(printer.phase == .idle ? "Yazdırmaya hazır" : printer.phase.turkishLabel).font(.title3.weight(.semibold))
-                Text("Süren baskı yok").font(.callout).foregroundStyle(.secondary)
+                Text(printer.phase == .idle ? String(localized: "Ready to print") : printer.phase.title).font(.title3.weight(.semibold))
+                Text("No print in progress").font(.callout).foregroundStyle(.secondary)
             }
-            Button { selectedTab = .print } label: { Text("Dosya yazdır").frame(maxWidth: .infinity) }
+            Button { selectedTab = .print } label: { Text("Print a file").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
             VStack(alignment: .leading, spacing: Spacing.xs) {
-                Button { test.start(slot: slot) } label: { Label("Test baskısı", systemImage: "checkmark.seal").frame(maxWidth: .infinity) }
+                Button { test.start(slot: slot) } label: { Label("Test print", systemImage: "checkmark.seal").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
                     .disabled(test.isBusy || printer.startBlocker != nil)
-                Text(printer.startBlocker ?? "Tek dokunuşla küçük bir parça basar, PLA ile yaklaşık 15 dk. Tabla boş ve temiz olmalı.")
+                Text(printer.startBlocker ?? String(localized: "Prints a small part with one click, about 15 min in PLA. The bed must be empty and clean."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

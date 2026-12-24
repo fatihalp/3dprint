@@ -10,28 +10,26 @@ enum UploadError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unreadable: return "Dosya okunamadı."
-        case .tokenRejected: return "Yazıcı erişim kodunu kabul etmedi."
-        case .busy: return "Yazıcı meşgul, dosyayı almadı."
-        case .refused(let reason): return "Yazıcı dosyayı almadı: \(reason)"
-        case .missingOnPrinter(let name): return "Gönderim bitti ama \(name) yazıcının dosya listesinde görünmüyor."
+        case .unreadable: return String(localized: "The file could not be read.")
+        case .tokenRejected: return String(localized: "The printer did not accept the access code.")
+        case .busy: return String(localized: "The printer is busy and did not take the file.")
+        case .refused(let reason): return String(localized: "The printer did not take the file: \(reason)")
+        case .missingOnPrinter(let name): return String(localized: "The upload finished, but \(name) is missing from the printer's file list.")
         }
     }
 }
 
-/// Sends a file the way ElegooSlicer does: `PUT http://<printer>/upload` in 1 MiB pieces.
 enum PrinterUploader {
     private static let chunkSize = 1024 * 1024
     private static let requestTimeout: TimeInterval = 60
 
     static func upload(
-        _ file: URL,
+        _ data: Data,
         named name: String,
         to settings: PrinterSettings,
         progress: @Sendable (Double) async -> Void = { _ in }
     ) async throws {
-        guard let endpoint = URL(string: "http://\(settings.ip)/upload"),
-              let data = try? Data(contentsOf: file, options: .mappedIfSafe), !data.isEmpty else { throw UploadError.unreadable }
+        guard let endpoint = URL(string: "http://\(settings.ip)/upload"), !data.isEmpty else { throw UploadError.unreadable }
         let md5 = Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
@@ -55,10 +53,9 @@ enum PrinterUploader {
         }
     }
 
-    /// The name travels in an HTTP header, so it is reduced to plain ASCII.
     static func safeName(_ name: String) -> String {
         let plain = name
-            .replacingOccurrences(of: "ı", with: "i")
+            .replacingOccurrences(of: "\u{131}", with: "i")
             .folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
         let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.+")
         return String(plain.map { allowed.contains($0) ? $0 : "_" })
@@ -71,7 +68,7 @@ enum PrinterUploader {
         case 429: throw UploadError.busy
         default: throw UploadError.refused("HTTP \(status)")
         }
-        guard let code = JSON.object(from: body)?.int("error_code") else { throw UploadError.refused("anlaşılmayan yanıt") }
+        guard let code = JSON.object(from: body)?.int("error_code") else { throw UploadError.refused(String(localized: "unexpected response")) }
         switch code {
         case 0: return
         case 1000: throw UploadError.tokenRejected

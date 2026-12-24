@@ -7,7 +7,7 @@ struct FilamentTab: View {
 
     private var active: Int? { printer.status.activeTrayID.flatMap { PrinterLimits.canvasSlots.contains($0) ? $0 : nil } }
     private var index: Int { chosen ?? active ?? 0 }
-    private var slot: FilamentSlot? { printer.status.slotsByID[index] }
+    private var slot: FilamentSlot? { printer.status.slot(index) }
     private var isLocked: Bool { printer.status.isPrinting }
 
     var body: some View {
@@ -15,8 +15,8 @@ struct FilamentTab: View {
             SlotPicker(status: printer.status, selection: index) { chosen = $0 }
             detail
             ToggleRow(
-                title: "Yedek makaraya geç",
-                subtitle: "Makara bitince aynı filamentin olduğu yuvadan sürdürür.",
+                title: "Switch to a backup spool",
+                subtitle: "When a spool runs out, continues from a slot with the same filament.",
                 value: printer.status.autoRefill
             ) { printer.perform(.setAutoRefill($0)) }
                 .card()
@@ -31,30 +31,30 @@ struct FilamentTab: View {
                     Text(description).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Düzenle") { isEditing = true }
+                Button("Edit settings") { isEditing = true }
                     .buttonStyle(.bordered)
                     .popover(isPresented: $isEditing, arrowEdge: .bottom) {
                         FilamentEditor(printer: printer, slotIndex: index, initial: slot?.editableProfile ?? FilamentProfile(), isPresented: $isEditing)
                     }
             }
             if slot?.isActive == true {
-                Button { printer.perform(.unloadFilament(slot: index)) } label: { Text("Filamenti çıkar").frame(maxWidth: .infinity) }
+                Button { printer.perform(.unloadFilament(slot: index)) } label: { Text("Unload filament").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
                     .disabled(isLocked)
             } else {
-                Button { printer.perform(.loadFilament(slot: index)) } label: { Text("Filamenti yükle").frame(maxWidth: .infinity) }
+                Button { printer.perform(.loadFilament(slot: index)) } label: { Text("Load filament").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(isLocked || slot?.isEmpty != false)
             }
-            if isLocked { Text("Baskı sürerken filament değiştirilemez.").font(.caption).foregroundStyle(.secondary) }
+            if isLocked { Text("Filament cannot be changed while printing.").font(.caption).foregroundStyle(.secondary) }
         }
         .card()
     }
 
     private var description: String {
-        guard let slot else { return "Yuvanın durumu alınamadı" }
+        guard let slot else { return String(localized: "The state of the slot is unavailable") }
         var parts = [slot.state.label]
         if !slot.isEmpty {
             if !slot.brand.isEmpty { parts.append(slot.brand) }
@@ -86,23 +86,23 @@ private struct FilamentEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            Text("A\(slotIndex + 1) makarası").font(.headline)
+            Text("Spool A\(slotIndex + 1)").font(.headline)
             Form {
-                Picker("Malzeme", selection: $profile.type) {
+                Picker("Material", selection: $profile.type) {
                     ForEach(Self.materials, id: \.type) { Text($0.type).tag($0.type) }
                 }
                 .onChange(of: profile.type) { previous, type in applyPreset(type, previous: previous) }
-                TextField("Marka", text: $profile.brand)
-                TextField("Ad", text: $profile.name)
-                TextField("Renk", text: $profile.colorHex)
+                TextField("Brand", text: $profile.brand)
+                TextField("Name", text: $profile.name)
+                TextField("Color", text: $profile.colorHex)
                 LabeledContent("") { swatches }
-                Stepper("En az \(profile.minTemperature) °C", value: $profile.minTemperature, in: Self.temperatureRange, step: 5).monospacedDigit()
-                Stepper("En çok \(profile.maxTemperature) °C", value: $profile.maxTemperature, in: Self.temperatureRange, step: 5).monospacedDigit()
+                Stepper("At least \(profile.minTemperature) °C", value: $profile.minTemperature, in: Self.temperatureRange, step: 5).monospacedDigit()
+                Stepper("At most \(profile.maxTemperature) °C", value: $profile.maxTemperature, in: Self.temperatureRange, step: 5).monospacedDigit()
             }
             HStack {
-                Button("Vazgeç") { isPresented = false }
+                Button("Cancel") { isPresented = false }
                 Spacer()
-                Button("Kaydet") {
+                Button("Save") {
                     printer.perform(.editFilament(slot: slotIndex, profile: profile))
                     isPresented = false
                 }
@@ -125,7 +125,7 @@ private struct FilamentEditor: View {
                         .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Renk \(hex)")
+                .accessibilityLabel("Color \(hex)")
                 .accessibilityAddTraits(isChosen ? .isSelected : [])
             }
         }

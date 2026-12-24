@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// A camera picture that can be enlarged up to its own pixels and beyond, to look closely at a print.
 struct ZoomableImage: View {
     let image: NSImage
     var fillsFrame = false
@@ -17,7 +16,6 @@ struct ZoomableImage: View {
         GeometryReader { proxy in
             let shown = clamp(zoom * pinch, to: Self.zoomRange)
             let moved = limited(offset + drag, zoom: shown, in: proxy.size)
-            // The frame grows instead of a scale effect, so the picture is always drawn from its full resolution.
             Image(nsImage: image)
                 .resizable()
                 .interpolation(.high)
@@ -35,9 +33,9 @@ struct ZoomableImage: View {
 
     private func buttons(in size: CGSize) -> some View {
         HStack(spacing: 0) {
-            if zoom > 1 { IconButton(systemImage: "arrow.down.right.and.arrow.up.left", label: "Tamamını göster") { set(1, in: size) } }
-            IconButton(systemImage: "minus.magnifyingglass", label: "Uzaklaş", isDisabled: zoom <= Self.zoomRange.lowerBound) { set(zoom / Self.zoomStep, in: size) }
-            IconButton(systemImage: "plus.magnifyingglass", label: "Yakınlaş", isDisabled: zoom >= Self.zoomRange.upperBound) { set(zoom * Self.zoomStep, in: size) }
+            if zoom > 1 { IconButton(systemImage: "arrow.down.right.and.arrow.up.left", label: "Show everything") { set(1, in: size) } }
+            IconButton(systemImage: "minus.magnifyingglass", label: "Zoom out", isDisabled: zoom <= Self.zoomRange.lowerBound) { set(zoom / Self.zoomStep, in: size) }
+            IconButton(systemImage: "plus.magnifyingglass", label: "Zoom in", isDisabled: zoom >= Self.zoomRange.upperBound) { set(zoom * Self.zoomStep, in: size) }
         }
         .padding(.horizontal, Spacing.xxs)
         .glassEffect(in: Capsule())
@@ -45,7 +43,6 @@ struct ZoomableImage: View {
 
     private func set(_ value: CGFloat, in size: CGSize) {
         let updated = clamp(value, to: Self.zoomRange)
-        // The point in the middle stays in the middle.
         offset = limited(offset * (updated / zoom), zoom: updated, in: size)
         zoom = updated
     }

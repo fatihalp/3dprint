@@ -175,7 +175,7 @@ enum MCPTools {
                 guard let axis = Axis(rawValue: axes) else {
                     throw MCPToolError(message: "For move, specify a single axis: 'x', 'y', or 'z'.")
                 }
-                return outcome(await bridge.move(axis, by: try arguments.requiredDouble("distance")))
+                return outcome(await bridge.move(axis, by: try arguments.required(arguments.double("distance"), "distance")))
             }
         }
     }
@@ -200,16 +200,16 @@ enum MCPTools {
             case .refresh:
                 return outcome(await bridge.refreshCanvas())
             case .load:
-                return outcome(await bridge.loadFilament(slot: try arguments.slot(required: true) ?? 0))
+                return outcome(await bridge.loadFilament(slot: try arguments.requiredSlot()))
             case .unload:
-                return outcome(await bridge.unloadFilament(slot: try arguments.slot(required: true) ?? 0))
+                return outcome(await bridge.unloadFilament(slot: try arguments.requiredSlot()))
             case .edit:
-                let slot = try arguments.slot(required: true) ?? 0
-                let type = arguments.string("filament_type").flatMap { $0.isEmpty ? nil : $0 } ?? FilamentProfile.defaultType
+                let slot = try arguments.requiredSlot()
+                let type = arguments.nonEmptyString("filament_type") ?? FilamentProfile.defaultType
                 let profile = FilamentProfile(
-                    brand: arguments.string("brand").flatMap { $0.isEmpty ? nil : $0 } ?? FilamentProfile.defaultBrand,
+                    brand: arguments.nonEmptyString("brand") ?? FilamentProfile.defaultBrand,
                     type: type,
-                    name: arguments.string("filament_name").flatMap { $0.isEmpty ? nil : $0 } ?? type,
+                    name: arguments.nonEmptyString("filament_name") ?? type,
                     colorHex: arguments.string("color_hex") ?? FilamentProfile.defaultColorHex,
                     minTemperature: arguments.int("min_temp") ?? FilamentProfile.defaultMinTemperature,
                     maxTemperature: arguments.int("max_temp") ?? FilamentProfile.defaultMaxTemperature
@@ -339,23 +339,17 @@ enum MCPTools {
                 "layer": Schema.integer("Last visible layer of a sliced file."),
                 "hide": Schema.string("Comma-separated line colours to hide in the sliced preview: \(PathKind.allCases.map(\.colorName).joined(separator: ", ")). An empty text shows all."),
                 "slot": Schema.integer("CANVAS slot to select: 0=A1 … 3=A4.", range: PrinterLimits.canvasSlots),
-                "tab": Schema.string(choices: tabs.keys.sorted())
+                "tab": Schema.choices(InspectorTab.self)
             ]),
             isIndependent: true
         ) { arguments in
-            let tab = try arguments.string("tab").map { name -> InspectorTab in
-                guard let tab = tabs[name] else { throw MCPToolError(message: "tab must be one of: \(tabs.keys.sorted().joined(separator: ", ")).") }
-                return tab
-            }
             return .success(try await bridge.showInApp(
                 path: arguments.string("file_path"), layer: arguments.int("layer"),
                 hidden: arguments.string("hide").map { names in Set(PathKind.allCases.filter { names.contains($0.colorName) }) },
-                slot: try arguments.slot(), tab: tab
+                slot: try arguments.slot(), tab: try arguments.optionalChoice(InspectorTab.self, "tab")
             ))
         }
     }
-
-    private static let tabs: [String: InspectorTab] = ["status": .status, "print": .print, "filament": .filament, "controls": .controls]
 
     private static func camerasTool(_ bridge: PrinterBridge) -> MCPTool {
         MCPTool(
@@ -421,7 +415,7 @@ enum MCPTools {
                 "params": ["type": "object", "description": "Parameters of the method (default: none)."]
             ], required: ["method"])
         ) { arguments in
-            guard let method = arguments.int("method") else { throw MCPToolError(message: "Missing required argument: method") }
+            let method = try arguments.required(arguments.int("method"), "method")
             return outcome(await bridge.sendRaw(method: method, params: arguments.values.object("params") ?? [:]))
         }
     }

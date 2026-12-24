@@ -3,7 +3,7 @@ import Foundation
 enum GcodeError: LocalizedError {
     case unreadable
 
-    var errorDescription: String? { "G-code dosyası okunamadı." }
+    var errorDescription: String? { String(localized: "The G-code file could not be read.") }
 }
 
 enum GcodeReader {
@@ -47,6 +47,7 @@ enum GcodeReader {
                 if extruded > 0, layer != nil, target != position {
                     let from = position
                     layer?.segments.append(PathSegment(from: from, to: target, width: width, kind: kind))
+                    if kind == .support { report.hasSupport = true }
                     if PrinterBed.isReserved(x: target.x, y: target.y) { report.reservedMoves += 1 }
                     let limit = -bedTolerance...(PrinterBed.size + bedTolerance)
                     if !limit.contains(target.x) || !limit.contains(target.y) { report.outsideMoves += 1 }
@@ -64,7 +65,6 @@ enum GcodeReader {
                 } else if let value = text.value(after: ";WIDTH:") {
                     width = Float(value) ?? 0.45
                 } else if let value = text.value(after: ";TYPE:") {
-                    // End code is written as "Custom" and purges outside the part.
                     if value == "Custom" {
                         finishLayer()
                         layer = nil
@@ -112,7 +112,6 @@ enum GcodeReader {
     }
 }
 
-/// Coordinates of one G0–G3 line. Arcs are drawn as their chord.
 private struct Move {
     var x: Float?
     var y: Float?
@@ -159,31 +158,5 @@ private extension String {
 
     var temperature: Int? {
         split(separator: " ").first { $0.hasPrefix("S") }.flatMap { Double($0.dropFirst()) }.map { Int($0) }
-    }
-}
-
-/// Heated bed leveling must never run on this printer, so the command is commented out in every file that is sent.
-enum GcodeSanitizer {
-    static let leveling = "BED_MESH_CALIBRATE"
-
-    static func withoutBedLeveling(_ file: URL) throws -> URL {
-        guard var data = try? Data(contentsOf: file) else { throw GcodeError.unreadable }
-        let command = Data(leveling.utf8)
-        var search = data.startIndex
-        var isChanged = false
-        while let match = data.range(of: command, in: search..<data.endIndex) {
-            search = match.upperBound
-            let lineStart = data[..<match.lowerBound].lastIndex(of: UInt8(ascii: "\n")).map { $0 + 1 } ?? data.startIndex
-            guard data[lineStart..<match.lowerBound].allSatisfy({ $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") }) else { continue }
-            data.insert(UInt8(ascii: ";"), at: lineStart)
-            search += 1
-            isChanged = true
-        }
-        guard isChanged else { return file }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "3dprint-upload", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let copy = folder.appending(path: file.lastPathComponent)
-        try data.write(to: copy, options: .atomic)
-        return copy
     }
 }

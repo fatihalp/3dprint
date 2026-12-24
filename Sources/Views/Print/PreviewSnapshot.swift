@@ -15,7 +15,6 @@ enum PreviewAngle: String, CaseIterable {
     }
 }
 
-/// The same scene as the app's preview, drawn without a window.
 @MainActor
 enum PreviewSnapshot {
     private static let size = CGSize(width: 1200, height: 900)

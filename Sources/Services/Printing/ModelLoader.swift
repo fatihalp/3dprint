@@ -8,9 +8,9 @@ enum ModelError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unsupported(let type): return "\(type) dosyası açılamıyor. STL, OBJ, 3MF veya G-code seçin."
-        case .unreadable: return "Model okunamadı."
-        case .severalObjects(let count): return "3MF içinde \(count) nesne var. Tek nesneli bir dosya seçin."
+        case .unsupported(let type): return String(localized: "\(type) files cannot be opened. Choose STL, OBJ, 3MF or G-code.")
+        case .unreadable: return String(localized: "The model could not be read.")
+        case .severalObjects(let count): return String(localized: "The 3MF holds \(count) objects. Choose a file with a single object.")
         }
     }
 }

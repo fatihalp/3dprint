@@ -18,7 +18,7 @@ final class PrinterViewModel: ObservableObject {
     private static let feedbackDuration: Duration = .seconds(3)
     private static let searchInterval: Duration = .seconds(5)
     private static let slicerURL = URL(fileURLWithPath: "/Applications/ElegooSlicer.app")
-    static let fallbackName = "Centauri Carbon 2"
+    private static let fallbackName = "Centauri Carbon 2"
 
     @Published var settings: PrinterSettings
     @Published var sheet: Sheet?
@@ -31,7 +31,6 @@ final class PrinterViewModel: ObservableObject {
     @Published private(set) var feedback: Feedback?
 
     let console = CommandConsole()
-    private(set) var lastStatusAt: Date?
     var onConnected: (() -> Void)?
 
     let client: CC2Client
@@ -50,9 +49,8 @@ final class PrinterViewModel: ObservableObject {
 
     var isConnected: Bool { link == .connected }
     var hasActiveJob: Bool { isConnected && status.hasActiveJob }
-    /// Why no job can start now; nil when one can.
     var startBlocker: String? {
-        guard isConnected else { return "Yazıcı bağlı değil." }
+        guard isConnected else { return String(localized: "The printer is not connected.") }
         return registration.rejectionMessage ?? status.startBlocker
     }
     var displayName: String { status.printerName ?? Self.fallbackName }
@@ -79,13 +77,12 @@ final class PrinterViewModel: ObservableObject {
     }
 
     func connect() {
-        guard let missing = settings.missingFieldsMessage else {
-            let normalized = settings.trimmed
-            settings = normalized
-            open(normalized)
+        guard settings.isComplete else {
+            linkMessage = String(localized: "Enter the IP address, serial number and access code.")
             return
         }
-        linkMessage = missing
+        settings = settings.trimmed
+        open(settings)
     }
 
     private func open(_ target: PrinterSettings) {
@@ -93,15 +90,14 @@ final class PrinterViewModel: ObservableObject {
         activeSettings = target
         PrinterSettingsStore.save(target)
         link = .connecting
-        linkMessage = "\(target.ip) adresine bağlanılıyor…"
+        linkMessage = String(localized: "Connecting to \(target.ip)…")
         client.connect(target)
     }
 
-    /// Looks the printer up by serial number until it answers, then reconnects at whatever address it has now.
     private func recover(_ target: PrinterSettings, reason: String, isRejection: Bool) {
         cancelSearch()
         isSearching = true
-        linkMessage = "\(reason) Yazıcı ağda aranıyor…"
+        linkMessage = String(localized: "\(reason) Searching for the printer on the network…")
         searchTask = Task { [weak self] in
             while !Task.isCancelled {
                 let ip = await PrinterDiscovery.locate(serialNumber: target.serialNumber)
@@ -126,7 +122,6 @@ final class PrinterViewModel: ObservableObject {
     }
 
     private func reopen(_ target: PrinterSettings, at ip: String) {
-        // Only the address is replaced, so edits in progress in the connection sheet survive.
         if settings.ip == target.ip { settings.ip = ip }
         var updated = target
         updated.ip = ip
@@ -142,7 +137,7 @@ final class PrinterViewModel: ObservableObject {
     func disconnect() {
         cancelSearch()
         client.disconnect()
-        resetSession(message: "Bağlantı kesildi")
+        resetSession(message: String(localized: "Disconnected"))
     }
 
     func reconnect(with settings: PrinterSettings) {
@@ -170,7 +165,7 @@ final class PrinterViewModel: ObservableObject {
 
     func requireConnection() -> Bool {
         guard isConnected else {
-            announce("Yazıcı bağlı değil.", isError: true)
+            announce(String(localized: "The printer is not connected."), isError: true)
             sheet = .connection
             return false
         }
@@ -180,12 +175,12 @@ final class PrinterViewModel: ObservableObject {
     private func complete(_ command: PrinterCommand, id: Int, response: RPCResponse?) {
         guard let response else {
             console.markTimedOut(id)
-            announce("\(command.label): yazıcı \(Int(command.timeout)) saniyede yanıt vermedi", isError: true)
+            announce(String(localized: "\(command.label): the printer did not answer within \(Int(command.timeout)) seconds"), isError: true)
             return
         }
-        _ = console.finish(id, with: response)
+        console.finish(id, with: response)
         guard response.isSuccess else {
-            announce("\(command.label): \(response.message) (\(response.errorCode))", isError: true)
+            announce("\(command.label): \(response.message) (\(String(response.errorCode)))", isError: true)
             return
         }
         announce(command.label)
@@ -197,9 +192,11 @@ final class PrinterViewModel: ObservableObject {
         case .connected:
             link = .connected
             registration = .pending
-            linkMessage = "Bağlı"
+            linkMessage = String(localized: "Connected")
             if sheet == .connection { sheet = nil }
             onConnected?()
+        case .closed:
+            break
         case .registration(let result):
             registration = result
             if let message = result.rejectionMessage {
@@ -207,14 +204,13 @@ final class PrinterViewModel: ObservableObject {
             }
         case .disconnected(let reason, let isRejection):
             guard link != .disconnected else { return }
-            let message = reason ?? "Bağlantı kesildi"
+            let message = reason ?? String(localized: "Disconnected")
             resetSession(message: message)
             if let activeSettings { recover(activeSettings, reason: message, isRejection: isRejection) }
         case .status(let payload, let rawText):
             console.updateStatusPayload(rawText)
             absorb(payload)
         case .response(let response):
-            if let data = response.thumbnail, let image = NSImage(data: data) { jobThumbnail = image }
             if let result = response.result { absorb(result, isSnapshot: response.isFullStatus) }
         case .traffic(let entry):
             console.record(entry)
@@ -225,7 +221,6 @@ final class PrinterViewModel: ObservableObject {
         var updated = status
         updated.apply(payload, isSnapshot: isSnapshot)
         JobMemory.sync(&updated)
-        lastStatusAt = Date()
         if updated != status { status = updated }
         requestThumbnailIfNeeded(for: updated.filename)
     }
@@ -240,7 +235,15 @@ final class PrinterViewModel: ObservableObject {
         guard filename != thumbnailRequestedFor else { return }
         thumbnailRequestedFor = filename
         jobThumbnail = nil
-        client.send(.fileThumbnail(filename))
+        client.send(.fileThumbnail(filename)) { [weak self] _, response in
+            guard let data = response?.thumbnail else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.showThumbnail(data, for: filename) } }
+        }
+    }
+
+    private func showThumbnail(_ data: Data, for filename: String) {
+        guard filename == thumbnailRequestedFor else { return }
+        jobThumbnail = NSImage(data: data)
     }
 
     private func resetSession(message: String) {
@@ -250,7 +253,6 @@ final class PrinterViewModel: ObservableObject {
         status = PrinterStatus()
         jobThumbnail = nil
         thumbnailRequestedFor = nil
-        lastStatusAt = nil
         console.updateStatusPayload("")
     }
 

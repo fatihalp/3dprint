@@ -64,8 +64,8 @@ struct CameraManagerSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            SheetHeader(title: "Kameralar") {
-                Button("Bitti") { dismiss() }.keyboardShortcut(.cancelAction)
+            SheetHeader(title: String(localized: "Cameras")) {
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             HStack(alignment: .top, spacing: Spacing.lg) {
                 cameraList.frame(width: 220)
@@ -108,16 +108,16 @@ struct CameraManagerSheet: View {
                     }
                 }
             }
-            Button { draft = CameraDraft() } label: { Label("Kamera ekle", systemImage: "plus") }.buttonStyle(.bordered)
+            Button { draft = CameraDraft() } label: { Label("Add camera", systemImage: "plus") }.buttonStyle(.bordered)
         }
     }
 
     private var form: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            Text(draft.id == nil ? "Yeni kamera" : "Kamera ayarı").font(.headline)
+            Text(draft.id == nil ? "New camera" : "Camera settings").font(.headline)
 
-            LabeledField("Tür") {
-                Picker("Tür", selection: $draft.brand) {
+            LabeledField("Type") {
+                Picker("Type", selection: $draft.brand) {
                     ForEach(CameraBrand.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -126,16 +126,16 @@ struct CameraManagerSheet: View {
             }
 
             HStack(spacing: Spacing.sm) {
-                LabeledField("Ad") { TextField("Tabla kamerası", text: $draft.name).textFieldStyle(.roundedBorder) }
+                LabeledField("Name") { TextField("Bed camera", text: $draft.name).textFieldStyle(.roundedBorder) }
                 if draft.brand != .customRTSP {
-                    LabeledField(draft.brand == .cc2Internal ? "IP (boşsa yazıcınınki)" : "IP adresi") {
+                    LabeledField(draft.brand == .cc2Internal ? "IP (printer's own if empty)" : "IP address") {
                         TextField("192.168.1.200", text: $draft.ip).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
                     }
                 }
             }
 
             if draft.brand == .customRTSP {
-                LabeledField("RTSP adresi") {
+                LabeledField("RTSP address") {
                     TextField("rtsp://user:pass@192.168.1.200:554/stream", text: $draft.customURL)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
@@ -150,13 +150,13 @@ struct CameraManagerSheet: View {
 
             HStack {
                 if let id = draft.id, camera.cameras.count > 1 {
-                    Button("Sil", role: .destructive) {
+                    Button("Delete", role: .destructive) {
                         camera.delete(id)
                         draft = camera.activeCamera.map(CameraDraft.init) ?? CameraDraft()
                     }
                 }
                 Spacer()
-                Button(draft.id == nil ? "Ekle" : "Kaydet") {
+                Button(draft.id == nil ? "Add" : "Save") {
                     let profile = draft.profile
                     camera.save(profile)
                     draft = CameraDraft(profile)
@@ -173,19 +173,19 @@ struct CameraManagerSheet: View {
     private var credentialFields: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             HStack(spacing: Spacing.sm) {
-                LabeledField("Kullanıcı adı") { TextField("admin", text: $draft.username).textFieldStyle(.roundedBorder) }
-                LabeledField("Parola") { SecureField("Kamera parolası", text: $draft.password).textFieldStyle(.roundedBorder) }
+                LabeledField("User name") { TextField("admin", text: $draft.username).textFieldStyle(.roundedBorder) }
+                LabeledField("Password") { SecureField("Camera password", text: $draft.password).textFieldStyle(.roundedBorder) }
             }
             HStack(spacing: Spacing.sm) {
-                LabeledField("Bağlantı noktası") { TextField("554", text: $draft.port).textFieldStyle(.roundedBorder).frame(width: 90) }
-                LabeledField(draft.brand == .hikvision ? "Kanal (101 ana, 102 alt)" : "Kanal") {
+                LabeledField("Port") { TextField("554", text: $draft.port).textFieldStyle(.roundedBorder).frame(width: 90) }
+                LabeledField(draft.brand == .hikvision ? "Channel (101 main, 102 sub)" : "Channel") {
                     TextField("1", text: $draft.channel).textFieldStyle(.roundedBorder).frame(width: 110)
                 }
                 if draft.brand == .dahua {
-                    LabeledField("Akış") {
-                        Picker("Akış", selection: $draft.subtype) {
-                            Text("Ana").tag(0)
-                            Text("Alt").tag(1)
+                    LabeledField("Stream") {
+                        Picker("Stream", selection: $draft.subtype) {
+                            Text("Main").tag(0)
+                            Text("Sub").tag(1)
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
@@ -194,7 +194,7 @@ struct CameraManagerSheet: View {
                 }
                 Spacer()
             }
-            Text("Görüntü her zaman ana akıştan, kameranın verdiği en yüksek çözünürlükte alınır.")
+            Text("Pictures always come from the main stream at the highest resolution the camera offers.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -203,9 +203,9 @@ struct CameraManagerSheet: View {
     private var urlPreview: some View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
             HStack {
-                Text("Yayın adresi").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text("Stream address").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
-                CopyButton(title: "Kopyala", text: generatedURL)
+                CopyButton(title: "Copy", text: generatedURL)
                     .buttonStyle(.plain)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Color.accentColor)

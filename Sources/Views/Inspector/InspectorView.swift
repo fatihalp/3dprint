@@ -2,12 +2,18 @@ import AppKit
 import SwiftUI
 
 enum InspectorTab: String, CaseIterable, Identifiable {
-    case status = "Durum"
-    case print = "Yazdır"
-    case filament = "Filament"
-    case controls = "Kontrol"
+    case status, print, filament, controls
 
     var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .status: return String(localized: "Status")
+        case .print: return String(localized: "Print")
+        case .filament: return String(localized: "Filament")
+        case .controls: return String(localized: "Controls")
+        }
+    }
 }
 
 struct InspectorView: View {
@@ -32,7 +38,6 @@ struct InspectorView: View {
         .background(Surface.panel)
         .overlay(alignment: .bottom) { feedback }
         .animation(.smooth(duration: 0.25), value: printer.feedback)
-        .onChange(of: printer.status) { job.printerChanged() }
     }
 
     private var header: some View {
@@ -40,13 +45,13 @@ struct InspectorView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Text(printer.displayName).font(.title2.weight(.semibold))
-                    StatusPill(text: printer.phase.turkishLabel, tone: printer.phase.tone)
+                    StatusPill(text: printer.phase.title, tone: printer.phase.tone)
                 }
                 Spacer()
-                IconButton(systemImage: printer.isConnected ? "wifi" : "wifi.slash", label: "Yazıcı bağlantısı") { printer.sheet = .connection }
+                IconButton(systemImage: printer.isConnected ? "wifi" : "wifi.slash", label: "Printer connection") { printer.sheet = .connection }
                 moreMenu
             }
-            SegmentBar(label: "Bölüm", segments: InspectorTab.allCases.map { .init(value: $0, title: $0.rawValue) }, selection: selectedTab) { selectedTab = $0 }
+            SegmentBar(label: "Section", segments: InspectorTab.allCases.map { .init(value: $0, title: $0.title) }, selection: selectedTab) { selectedTab = $0 }
         }
         .padding(.horizontal, Spacing.md)
         .padding(.top, Spacing.md)
@@ -55,17 +60,17 @@ struct InspectorView: View {
 
     private var moreMenu: some View {
         Menu {
-            Button("Konsol", systemImage: "terminal") { printer.sheet = .console }
-            Button("MCP ayarı", systemImage: "point.3.connected.trianglepath.dotted") { isShowingMCP = true }
-            Button("ElegooSlicer'ı aç", systemImage: "square.stack.3d.up") { printer.openSlicer() }
+            Button("Console", systemImage: "terminal") { printer.sheet = .console }
+            Button("MCP configuration", systemImage: "point.3.connected.trianglepath.dotted") { isShowingMCP = true }
+            Button("Open ElegooSlicer", systemImage: "square.stack.3d.up") { printer.openSlicer() }
         } label: {
             Image(systemName: "ellipsis").font(.callout.weight(.medium)).frame(width: 28, height: 28).contentShape(Circle())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .help("Diğer")
-        .accessibilityLabel("Diğer")
+        .help("Other")
+        .accessibilityLabel("Other")
         .popover(isPresented: $isShowingMCP, arrowEdge: .bottom) { MCPConfigPopover() }
     }
 
@@ -75,25 +80,24 @@ struct InspectorView: View {
             Banner(
                 tone: .warning,
                 systemImage: "wifi.slash",
-                title: "Yazıcı bağlı değil",
-                message: printer.linkMessage ?? "İzlemek ve yazdırmak için yazıcıya bağlanın.",
-                actionTitle: "Bağlan"
+                title: String(localized: "Printer not connected"),
+                message: printer.linkMessage ?? String(localized: "Connect to the printer to watch and print."),
+                actionTitle: "Connect"
             ) { printer.sheet = .connection }
         }
         if let rejection = printer.registration.rejectionMessage {
-            Banner(tone: .critical, systemImage: "exclamationmark.circle.fill", title: "Yazıcı komut kabul etmiyor", message: rejection)
+            Banner(tone: .critical, systemImage: "exclamationmark.circle.fill", title: String(localized: "The printer rejects commands"), message: rejection)
         }
         if let reason = printer.status.pauseReason {
-            Banner(tone: printer.status.alerts.isEmpty ? .warning : .critical, systemImage: "pause.circle.fill", title: "Baskı duraklatıldı", message: reason)
+            Banner(tone: printer.status.alerts.isEmpty ? .warning : .critical, systemImage: "pause.circle.fill", title: String(localized: "Print paused"), message: reason)
         } else if !printer.status.alerts.isEmpty {
-            Banner(tone: .critical, systemImage: "exclamationmark.triangle.fill", title: "Yazıcı uyarısı", message: printer.status.alertText)
+            Banner(tone: .critical, systemImage: "exclamationmark.triangle.fill", title: String(localized: "Printer alert"), message: printer.status.alertText)
         }
         if let warning = job.slotWarning {
-            Banner(tone: .warning, systemImage: "exclamationmark.triangle.fill", title: "Farklı yuva", message: warning)
+            Banner(tone: .warning, systemImage: "exclamationmark.triangle.fill", title: String(localized: "Different slot"), message: warning)
         }
     }
 
-    /// Floats over the content, so nothing moves when a command is sent.
     @ViewBuilder
     private var feedback: some View {
         if let feedback = printer.feedback {
@@ -107,7 +111,7 @@ struct InspectorView: View {
             .buttonStyle(.plain)
             .glassEffect(in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
             .padding(Spacing.md)
-            .help("Ayrıntıyı konsolda göster")
+            .help("Show details in the console")
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }

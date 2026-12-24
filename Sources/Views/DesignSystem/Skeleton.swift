@@ -28,7 +28,7 @@ private struct SkeletonModifier: ViewModifier {
                 .overlay { ShimmerOverlay().mask(content.redacted(reason: .placeholder)) }
                 .allowsHitTesting(false)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Yükleniyor")
+                .accessibilityLabel("Loading")
         } else {
             content
         }

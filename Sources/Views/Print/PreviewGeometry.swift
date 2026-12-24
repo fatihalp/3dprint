@@ -2,7 +2,6 @@ import AppKit
 import SceneKit
 import simd
 
-/// Built away from the main thread and handed over once: per layer, the lines of every kind.
 struct PathGeometry: @unchecked Sendable {
     let layers: [[(kind: PathKind, geometry: SCNGeometry)]]
 }
@@ -22,7 +21,6 @@ enum PreviewGeometry {
         return SCNGeometry(sources: [source(model.vertices, .vertex), source(normals, .normal)], elements: [element])
     }
 
-    /// One geometry per layer and kind, so each can be hidden. Every path is a low roof, so neighbouring lines stay readable under light.
     static func paths(_ layers: [PathLayer]) -> PathGeometry {
         let count = layers.reduce(0) { $0 + $1.segments.count }
         let step = max(1, Int((Double(count) / Double(largestDetailedPreview)).rounded(.up)))
@@ -99,7 +97,6 @@ extension PathKind {
         }
     }
 
-    /// Vertex colours are read as linear light, so the screen colour is converted first.
     var linearColor: SIMD3<Float> { SIMD3(pow(color.x, 2.2), pow(color.y, 2.2), pow(color.z, 2.2)) }
 
     var swatch: NSColor { NSColor(red: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1) }

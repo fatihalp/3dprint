@@ -1,8 +1,8 @@
 import Foundation
 import simd
 
-/// Triangle soup in millimetres, three vertices per triangle.
-struct Model: Sendable {
+struct Model: Sendable, Identifiable {
+    let id = UUID()
     let name: String
     let vertices: [SIMD3<Float>]
 
@@ -28,7 +28,6 @@ struct Model: Sendable {
     }
 }
 
-/// Bed of the Centauri Carbon 2. The front right corner belongs to the machine and must stay empty.
 enum PrinterBed {
     static let size: Float = 256
     static let height: Float = 256
@@ -38,7 +37,6 @@ enum PrinterBed {
 
     static func isReserved(x: Float, y: Float) -> Bool { reservedX.contains(x) && reservedY.contains(y) }
 
-    /// Centre of a footprint that stays on the bed and off the reserved corner, or nil when it does not fit.
     static func center(width: Float, depth: Float) -> SIMD2<Float>? {
         guard width <= size, depth <= size else { return nil }
         let middle = size / 2
@@ -54,14 +52,11 @@ struct ModelGeometry: Sendable, Equatable {
     var volumeCm3: Double
     var contactCm2: Double
     var overhangCm2: Double
-    var triangles: Int
 
     var longestSide: Double { Double(max(size.x, size.y, size.z)) }
-    /// Height over the width of a square with the same contact area; high means easy to knock over.
     var slenderness: Double { Double(size.z) / max(1, (contactCm2 * 100).squareRoot()) }
     var needsSupport: Bool { overhangCm2 > PrintAdvisor.supportThresholdCm2 }
 
-    /// Room left around the part for a brim.
     var maximumBrim: Double {
         for width in stride(from: Double(PrintSettings.brimRange.upperBound), through: 0, by: -1) {
             let margin = Float(width) * 2
@@ -85,7 +80,6 @@ struct ModelGeometry: Sendable, Equatable {
 }
 
 enum ModelAnalyzer {
-    /// Matches the 30° support threshold of the ElegooSlicer profiles.
     private static let overhangNormalZ: Float = -0.866
     private static let contactTolerance: Float = 0.05
 
@@ -104,8 +98,7 @@ enum ModelAnalyzer {
             size: high - low,
             volumeCm3: abs(volume) / 1000,
             contactCm2: contact / 100,
-            overhangCm2: overhang / 100,
-            triangles: model.triangleCount
+            overhangCm2: overhang / 100
         )
     }
 }

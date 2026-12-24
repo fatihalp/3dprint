@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Follows the test print: what to look at in every step, with the camera picture taken when the step ended.
 struct TestPrintCard: View {
     @ObservedObject var test: TestPrintViewModel
     @State private var openPhoto: TestPrintViewModel.Photo?
@@ -13,9 +12,9 @@ struct TestPrintCard: View {
                     ProgressView().controlSize(.small)
                     Text(message).font(.callout).monospacedDigit()
                     Spacer()
-                    if test.canCancel { Button("Vazgeç") { test.cancel() }.controlSize(.small) }
+                    if test.canCancel { Button("Cancel") { test.cancel() }.controlSize(.small) }
                 }
-                Text("A\(test.slot + 1) yuvasından basılacak. Kameradan bakın: tabla boş ve temiz olmalı.").font(.caption).foregroundStyle(.secondary)
+                Text("Printing from slot A\(test.slot + 1). Check the camera: the bed must be empty and clean.").font(.caption).foregroundStyle(.secondary)
             } else if let error = test.errorMessage {
                 notice(error, tone: .critical)
             } else {
@@ -31,16 +30,16 @@ struct TestPrintCard: View {
         HStack {
             Text(title).font(.headline)
             Spacer()
-            if !test.isBusy { IconButton(systemImage: "xmark", label: "Test sonucunu kapat") { test.dismiss() } }
+            if !test.isBusy { IconButton(systemImage: "xmark", label: "Close test result") { test.dismiss() } }
         }
     }
 
     private var title: String {
         switch test.activity {
-        case .finished: return "Test baskısı bitti"
-        case .stopped: return "Test baskısı durduruldu"
-        case .idle where test.errorMessage != nil: return "Test baskısı başlamadı"
-        default: return "Test baskısı"
+        case .finished: return String(localized: "Test print finished")
+        case .stopped: return String(localized: "Test print stopped")
+        case .idle where test.errorMessage != nil: return String(localized: "Test print did not start")
+        default: return String(localized: "Test print")
         }
     }
 
@@ -56,7 +55,7 @@ struct TestPrintCard: View {
         return HStack(alignment: .top, spacing: Spacing.sm) {
             Image(systemName: isDone ? "circle.fill" : isCurrent ? "circle.dotted.circle" : "circle")
                 .foregroundStyle(isCurrent ? Color.accentColor : .secondary)
-                .accessibilityLabel(isDone ? "Basıldı" : isCurrent ? "Basılıyor" : "Bekliyor")
+                .accessibilityLabel(isDone ? "Printed" : isCurrent ? "In progress" : "Waiting")
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.title).font(.callout.weight(.medium))
                 if isDone || isCurrent {
@@ -75,8 +74,8 @@ struct TestPrintCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Büyüt")
-                .accessibilityLabel("\(step.title) fotoğrafını büyüt")
+                .help("Enlarge")
+                .accessibilityLabel("Enlarge photo of \(step.title)")
             }
         }
         .opacity(isDone || isCurrent ? 1 : 0.5)
@@ -90,7 +89,7 @@ private struct PhotoSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             SheetHeader(title: photo.step.title, subtitle: "\(photo.cameraName) · \(Format.clockWithSeconds(photo.takenAt))") {
-                Button("Bitti") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Text(photo.step.advice).font(.callout).foregroundStyle(.secondary)
             ZoomableImage(image: photo.image)

@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 
-/// Live picture of one camera. Reconnects by itself, so every configured camera can run side by side.
 @MainActor
 final class CameraFeed: ObservableObject, Identifiable {
     enum Phase: Equatable {
@@ -47,7 +46,6 @@ final class CameraFeed: ObservableObject, Identifiable {
 
     nonisolated var id: ObjectIdentifier { ObjectIdentifier(self) }
 
-    /// True while there is a picture worth showing, including brief dropouts.
     var hasPicture: Bool {
         switch phase {
         case .live, .reconnecting: return true
@@ -86,13 +84,11 @@ final class CameraFeed: ObservableObject, Identifiable {
         clearPicture()
     }
 
-    /// Restarts the printer's own camera when it is down or the printer moved to another address.
     func printerDidConnect() {
         guard profile.brand == .cc2Internal, task != nil else { return }
         if phase != .live || profile.streamURL(printerHost: printerHost()) != streamedURL { start() }
     }
 
-    /// Returns the delay before the next attempt, or nil when retrying is pointless.
     private func runOnce() async -> Double? {
         do {
             if profile.brand == .cc2Internal {
@@ -114,7 +110,6 @@ final class CameraFeed: ObservableObject, Identifiable {
         guard let url = URL(string: urlString) else { throw CameraError.invalidURL(urlString) }
 
         let source = MJPEGStream()
-        // Only the newest frame is kept, so a busy interface skips frames instead of falling behind.
         let (frames, continuation) = AsyncThrowingStream<CameraFrame, Error>.makeStream(bufferingPolicy: .bufferingNewest(1))
         source.start(
             url: url,
@@ -160,7 +155,6 @@ final class CameraFeed: ObservableObject, Identifiable {
         consecutiveFailures += 1
         let isOffline = image == nil || consecutiveFailures >= Self.failuresBeforeOffline
 
-        // Cameras lock the account after repeated bad logins, so a refused password is never retried automatically.
         if isOffline, CameraError.isAuthenticationFailure(error) {
             clearPicture()
             phase = .needsPassword

@@ -7,7 +7,6 @@ struct AISuggestion: Sendable {
     let rejected: [String]
 }
 
-/// Asks a language model for better values. Its answer is only a proposal: `PrintSettings.merging` keeps what is allowed.
 enum PrintAI {
     enum Provider: Equatable {
         case onDevice
@@ -15,8 +14,8 @@ enum PrintAI {
 
         var title: String {
             switch self {
-            case .onDevice: return "Apple Intelligence (bu Mac'te)"
-            case .claude: return "Claude (bulut)"
+            case .onDevice: return String(localized: "Apple Intelligence (on this Mac)")
+            case .claude: return String(localized: "Claude (cloud)")
             }
         }
 
@@ -26,18 +25,21 @@ enum PrintAI {
     private static let claudePaths = [
         NSHomeDirectory() + "/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"
     ]
-    private static let instructions = """
+    private static var answerLanguage: String {
+        let code = Locale.current.language.languageCode?.identifier ?? "en"
+        return Locale(identifier: "en").localizedString(forLanguageCode: code) ?? "English"
+    }
+    private static var instructions: String { """
     You tune 3D print settings for an Elegoo Centauri Carbon 2 with a 0.4 mm nozzle. You get the part's measurements, \
     the material, the goal and the current settings. Change only what clearly helps the goal and stay inside the allowed ranges. \
-    Answer with one JSON object and nothing else: {"settings": {only the changed keys}, "reason": "one or two short sentences in Turkish"}.
-    """
+    Answer with one JSON object and nothing else: {"settings": {only the changed keys}, "reason": "one or two short sentences in \(answerLanguage)"}.
+    """ }
 
     static func available() -> Provider? {
         if case .available = SystemLanguageModel.default.availability { return .onDevice }
         return claudePaths.first { FileManager.default.isExecutableFile(atPath: $0) }.map { .claude(path: $0) }
     }
 
-    /// Everything the model gets to see: numbers only, no file, file name or printer data.
     static func question(geometry: ModelGeometry, filament: FilamentPreset, goal: PrintGoal, settings: PrintSettings, report: GcodeReport?) -> String {
         var body: JSONObject = [
             "part": geometry.report,
@@ -66,15 +68,15 @@ enum PrintAI {
 
     static func explain(_ error: Error) -> String {
         if let failure = error as? ProcessFailure, failure.diagnostics.localizedCaseInsensitiveContains("not logged in") {
-            return "Claude'da oturum açık değil: Terminal'de bir kez claude yazıp giriş yapın."
+            return String(localized: "Claude is not signed in: run claude once in Terminal and sign in.")
         }
-        return "Yapay zeka yanıt vermedi."
+        return String(localized: "The AI did not answer.")
     }
 
     static func suggestion(from answer: String, current: PrintSettings, filament: FilamentPreset, geometry: ModelGeometry) throws -> AISuggestion {
         guard let start = answer.firstIndex(of: "{"), let end = answer.lastIndex(of: "}"), start < end,
               let json = JSON.object(from: String(answer[start...end])), let values = json.object("settings") else {
-            throw OperationError(message: "Yapay zekanın yanıtı anlaşılamadı.")
+            throw OperationError(message: String(localized: "The AI's answer could not be understood."))
         }
         let (settings, rejected) = current.merging(values, filament: filament, geometry: geometry)
         return AISuggestion(settings: settings, reason: json.string("reason") ?? "", rejected: rejected)

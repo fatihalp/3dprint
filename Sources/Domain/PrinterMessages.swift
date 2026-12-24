@@ -1,37 +1,37 @@
 import Foundation
 
 enum ErrorCodeCatalog {
-    private static let descriptions: [Int: String] = [
+    private static let descriptions: [Int: LocalizedStringResource] = [
         0: "Success",
-        109: "Filament bitti",
-        1000: "Yetki geçersiz",
-        1001: "Bilinmeyen komut",
-        1002: "Klasör açılamadı",
-        1003: "Geçersiz değer",
-        1004: "Dosya yazılamadı",
-        1005: "Yetki yenilenemedi",
-        1006: "Güncelleme karta gönderilemedi",
-        1007: "Dosya silinemedi",
-        1008: "Boş yanıt",
-        1009: "Yazıcı meşgul",
-        1010: "Süren baskı yok",
-        1011: "Dosya kopyalanamadı",
-        1012: "Görev bulunamadı",
-        1013: "Veritabanı hatası",
-        1014: "G-code dosyası geçersiz",
-        1015: "Küçük resim yok",
-        1016: "Küçük resim okunamadı",
-        1017: "USB bellek yok",
-        1018: "USB bellek çıkarıldı",
-        1019: "Video hazırlanamadı",
-        1020: "Video yok",
-        1021: "Dosya bulunamadı",
-        1026: "Tabla ölçümü verisi yok",
-        9999: "Bilinmeyen hata"
+        109: "Out of filament",
+        1000: "Invalid authorization",
+        1001: "Unknown command",
+        1002: "Folder could not be opened",
+        1003: "Invalid value",
+        1004: "File could not be written",
+        1005: "Authorization could not be renewed",
+        1006: "Update could not be sent to the board",
+        1007: "File could not be deleted",
+        1008: "Empty response",
+        1009: "Printer is busy",
+        1010: "No print in progress",
+        1011: "File could not be copied",
+        1012: "Task not found",
+        1013: "Database error",
+        1014: "Invalid G-code file",
+        1015: "No thumbnail",
+        1016: "Thumbnail could not be read",
+        1017: "No USB drive",
+        1018: "USB drive was removed",
+        1019: "Video could not be created",
+        1020: "No video",
+        1021: "File not found",
+        1026: "No bed leveling data",
+        9999: "Unknown error"
     ]
 
     static func describe(_ code: Int) -> String {
-        descriptions[code] ?? "Hata \(code)"
+        String(localized: descriptions[code] ?? "Error \(String(code))")
     }
 }
 
@@ -41,9 +41,10 @@ struct RPCResponse: @unchecked Sendable {
     let errorCode: Int
     let message: String
     let result: JSONObject?
-    let prettyJSON: String
+    private let json: JSONObject
     let thumbnail: Data?
 
+    var prettyJSON: String { JSON.string(json, pretty: true) }
     var isSuccess: Bool { errorCode == 0 }
     var isFullStatus: Bool { isSuccess && method == RPCMethod.status.rawValue }
 
@@ -55,7 +56,7 @@ struct RPCResponse: @unchecked Sendable {
         errorCode = code
         message = result?.string("message") ?? json.string("message") ?? ErrorCodeCatalog.describe(code)
         self.result = result
-        prettyJSON = JSON.string(json, pretty: true)
+        self.json = json
         thumbnail = Self.thumbnailData(in: result)
     }
 
@@ -98,7 +99,7 @@ struct SentCommand {
 enum CC2Event: @unchecked Sendable {
     case connected
     case registration(SessionRegistration)
-    /// `isRejection` means the printer refused the credentials or session, so retrying the same address is pointless.
+    case closed
     case disconnected(String?, isRejection: Bool)
     case status(JSONObject, rawText: String)
     case response(RPCResponse)

@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Arranges 16:9 tiles by relative size so that all of them always fit without scrolling.
 struct CameraWallLayout: Layout {
     static let aspectRatio: CGFloat = 16 / 9
     var spacing: CGFloat = Spacing.xs
@@ -83,7 +82,6 @@ struct CameraWall: View {
         }
     }
 
-    /// Dropping a tile on another one swaps their places.
     private func reorderGesture(for id: UUID) -> some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .named(Self.coordinateSpace))
             .onChanged { value in
@@ -153,10 +151,10 @@ struct CameraTile: View {
             .onHover { hovering in withAnimation(.easeInOut(duration: 0.15)) { isHovering = hovering } }
             .onTapGesture(count: style == .thumbnail ? 1 : 2) { toggleFocus() }
             .contextMenu { menuItems }
-            .help(style == .thumbnail ? "\(profile.name) kamerasını büyüt" : "")
+            .help(style == .thumbnail ? "Enlarge camera \(profile.name)" : "")
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(profile.name) kamerası")
-            .accessibilityAction(named: style == .focused ? "Bütün kameraları göster" : "Büyüt") { toggleFocus() }
+            .accessibilityLabel("Camera \(profile.name)")
+            .accessibilityAction(named: style == .focused ? "Show all cameras" : "Enlarge") { toggleFocus() }
     }
 
     private func toggleFocus() {
@@ -186,18 +184,18 @@ struct CameraTile: View {
     private var controls: some View {
         HStack(spacing: 0) {
             if style == .wall && width >= Self.fullControlsWidth {
-                IconButton(systemImage: "minus", label: "Kareyi küçült", isDisabled: size.smaller == nil) {
+                IconButton(systemImage: "minus", label: "Make tile smaller", isDisabled: size.smaller == nil) {
                     if let smaller = size.smaller { camera.setSize(smaller, for: profile.id) }
                 }
-                IconButton(systemImage: "plus", label: "Kareyi büyüt", isDisabled: size.larger == nil) {
+                IconButton(systemImage: "plus", label: "Make tile larger", isDisabled: size.larger == nil) {
                     if let larger = size.larger { camera.setSize(larger, for: profile.id) }
                 }
             }
             if style == .wall {
-                IconButton(systemImage: "arrow.up.left.and.arrow.down.right", label: "Büyüt") { toggleFocus() }
+                IconButton(systemImage: "arrow.up.left.and.arrow.down.right", label: "Enlarge") { toggleFocus() }
             }
             if style == .focused {
-                IconButton(systemImage: "square.grid.2x2", label: "Bütün kameraları göster") { toggleFocus() }
+                IconButton(systemImage: "square.grid.2x2", label: "Show all cameras") { toggleFocus() }
             }
             Menu { menuItems } label: {
                 Image(systemName: "ellipsis").font(.callout.weight(.medium)).frame(width: 28, height: 28).contentShape(Circle())
@@ -206,8 +204,8 @@ struct CameraTile: View {
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .frame(width: 28, height: 28)
-                .help("Diğer")
-                .accessibilityLabel("\(profile.name) için diğer seçenekler")
+                .help("Other")
+                .accessibilityLabel("More options for \(profile.name)")
         }
         .padding(.horizontal, Spacing.xxs)
         .glassEffect(in: Capsule())
@@ -216,16 +214,16 @@ struct CameraTile: View {
     @ViewBuilder
     private var menuItems: some View {
         if style != .single {
-            Button(style == .focused ? "Bütün kameraları göster" : "Büyüt") { toggleFocus() }
-            Picker("Kare boyu", selection: Binding(get: { size }, set: { camera.setSize($0, for: profile.id) })) {
+            Button(style == .focused ? "Show all cameras" : "Enlarge") { toggleFocus() }
+            Picker("Tile size", selection: Binding(get: { size }, set: { camera.setSize($0, for: profile.id) })) {
                 ForEach(CameraTileSize.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             Divider()
         }
-        Button("Görüntüyü kaydet") { camera.saveSnapshot(of: profile.id) }.disabled(feed.latestJPEG == nil)
-        Button("Yeniden bağlan") { camera.retry(profile.id) }.disabled(camera.isPaused)
+        Button("Save picture") { camera.saveSnapshot(of: profile.id) }.disabled(feed.latestJPEG == nil)
+        Button("Reconnect") { camera.retry(profile.id) }.disabled(camera.isPaused)
         Divider()
-        Button("Kamerayı gizle") { camera.setHidden(true, for: profile.id) }
+        Button("Hide camera") { camera.setHidden(true, for: profile.id) }
     }
 }
 
@@ -239,14 +237,14 @@ extension CameraFeed.Phase {
         }
     }
 
-    var label: String {
+    var label: LocalizedStringKey {
         switch self {
-        case .live: return "Canlı"
-        case .connecting: return "Bağlanıyor"
-        case .reconnecting: return "Yeniden bağlanıyor"
-        case .paused: return "Duraklatıldı"
-        case .needsPassword: return "Parola gerekli"
-        case .failed: return "Kapalı"
+        case .live: return "Live"
+        case .connecting: return "Connecting"
+        case .reconnecting: return "Reconnecting"
+        case .paused: return "Paused"
+        case .needsPassword: return "Password required"
+        case .failed: return "Off"
         }
     }
 }

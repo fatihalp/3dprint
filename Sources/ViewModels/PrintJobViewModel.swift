@@ -1,6 +1,6 @@
+import Combine
 import Foundation
 
-/// One print from file to start: open, recommend, slice, check, send.
 @MainActor
 final class PrintJobViewModel: ObservableObject {
     enum Activity: Equatable {
@@ -11,11 +11,11 @@ final class PrintJobViewModel: ObservableObject {
         var message: String? {
             switch self {
             case .idle: return nil
-            case .opening: return "Dosya açılıyor…"
-            case .slicing: return "Dilimleniyor…"
-            case .thinking: return "Yapay zeka düşünüyor…"
-            case .uploading(let part): return "Yazıcıya gönderiliyor… %\(Int(part * 100))"
-            case .starting: return "Baskı başlatılıyor…"
+            case .opening: return String(localized: "Opening the file…")
+            case .slicing: return String(localized: "Slicing…")
+            case .thinking: return String(localized: "The AI is thinking…")
+            case .uploading(let part): return String(localized: "Sending to the printer… \(Format.percent(Int(part * 100)))")
+            case .starting: return String(localized: "Starting the print…")
             }
         }
     }
@@ -28,6 +28,7 @@ final class PrintJobViewModel: ObservableObject {
 
     @Published private(set) var fileName: String?
     @Published private(set) var model: Model?
+    @Published private(set) var placedModel: Model?
     @Published private(set) var geometry: ModelGeometry?
     @Published private(set) var sliced: Sliced?
     @Published private(set) var activity = Activity.idle
@@ -42,7 +43,10 @@ final class PrintJobViewModel: ObservableObject {
     @Published var visibleLayer = 0
     @Published var hiddenKinds: Set<PathKind> = []
     @Published var settings: PrintSettings? {
-        didSet { if settings != oldValue { sliced = nil } }
+        didSet {
+            if settings != oldValue { sliced = nil }
+            if settings?.brimWidth != oldValue?.brimWidth { placeModel() }
+        }
     }
 
     private let printer: PrinterViewModel
@@ -51,18 +55,22 @@ final class PrintJobViewModel: ObservableObject {
     private var hasChosenSlot = false
     private var startedSlot: Int?
     private var followedJob = ""
+    private var knownTray: FilamentSlot?
+    private var statusObserver: AnyCancellable?
 
     init(printer: PrinterViewModel) {
         self.printer = printer
         service = PrintService(client: printer.client)
         aiProvider = PrintAI.available()
+        statusObserver = printer.$status.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.printerChanged() }
+        }
     }
 
     var hasFile: Bool { fileName != nil }
     var isBusy: Bool { activity != .idle }
-    var tray: FilamentSlot? { printer.status.slotsByID[slot] }
+    var tray: FilamentSlot? { printer.status.slot(slot) }
 
-    /// Why the print cannot be sent now; nil when it can.
     var blocker: String? {
         guard let report = sliced?.report else { return nil }
         return report.problems.first ?? printer.startBlocker ?? report.mismatch(with: tray)
@@ -81,10 +89,11 @@ final class PrintJobViewModel: ObservableObject {
         run(.opening) { [self] in
             if url.pathExtension.lowercased() == "gcode" {
                 let report = try await Task.detached(priority: .userInitiated) { try GcodeReader.read(url) }.value
+                try Task.checkCancellation()
                 show(Sliced(url: url, report: report))
             } else {
                 let loaded = try await Task.detached(priority: .userInitiated) { try await ModelLoader.load(url) }.value
-                await use(loaded)
+                try await use(loaded)
             }
         }
     }
@@ -94,6 +103,7 @@ final class PrintJobViewModel: ObservableObject {
         activity = .idle
         fileName = nil
         model = nil
+        placedModel = nil
         geometry = nil
         settings = nil
         sliced = nil
@@ -105,7 +115,7 @@ final class PrintJobViewModel: ObservableObject {
     func rotate(about axis: Axis) {
         guard let model else { return }
         run(.opening) { [self] in
-            await use(await Task.detached { model.rotated(about: axis) }.value)
+            try await use(await Task.detached { model.rotated(about: axis) }.value)
         }
     }
 
@@ -120,8 +130,7 @@ final class PrintJobViewModel: ObservableObject {
         updateFilament()
     }
 
-    /// Follows the printer: its loaded slot until the user picks one, and the spool's material always.
-    func printerChanged() {
+    private func printerChanged() {
         checkFeedingSlot()
         followPrintedFile()
         guard !isBusy else { return }
@@ -134,6 +143,8 @@ final class PrintJobViewModel: ObservableObject {
         let filament = filament, goal = goal
         run(.slicing) { [self] in
             let result = try await Slicer.slice(model, settings: settings, filament: filament, goal: goal)
+            try Task.checkCancellation()
+            guard self.settings == settings else { return }
             show(Sliced(url: result.url, report: result.report))
         }
     }
@@ -144,19 +155,24 @@ final class PrintJobViewModel: ObservableObject {
         run(.thinking) { [self] in
             do {
                 let answer = try await PrintAI.answer(to: aiQuestion, from: aiProvider)
+                try Task.checkCancellation()
                 let suggestion = try PrintAI.suggestion(from: answer, current: settings, filament: filament, geometry: geometry)
-                let isSame = suggestion.settings == settings
+                aiNote = Self.note(for: suggestion, replacing: settings)
                 self.settings = suggestion.settings
-                var note = isSame ? "Yapay zeka ayarları değiştirmedi. " : ""
-                note += suggestion.reason
-                if !suggestion.rejected.isEmpty { note += " (Sınır dışı öneri alınmadı: \(suggestion.rejected.joined(separator: ", ")))" }
-                aiNote = note
-            } catch is CancellationError {
-                throw CancellationError()
             } catch {
-                aiNote = PrintAI.explain(error) + " Kural tabanlı öneri geçerli."
+                try Task.checkCancellation()
+                aiNote = PrintAI.explain(error) + " " + String(localized: "The rule-based recommendation applies.")
             }
         }
+    }
+
+    private static func note(for suggestion: AISuggestion, replacing settings: PrintSettings) -> String {
+        var parts = suggestion.settings == settings ? [String(localized: "The AI kept the settings.")] : []
+        if !suggestion.reason.isEmpty { parts.append(suggestion.reason) }
+        if !suggestion.rejected.isEmpty {
+            parts.append(String(localized: "(Suggestions out of range were ignored: \(suggestion.rejected.joined(separator: ", ")))"))
+        }
+        return parts.joined(separator: " ")
     }
 
     func print(onStarted: @escaping @MainActor () -> Void) {
@@ -173,7 +189,6 @@ final class PrintJobViewModel: ObservableObject {
         }
     }
 
-    /// True while the printer works on the file shown here.
     var isPrintingShownFile: Bool {
         guard let fileName, printer.hasActiveJob else { return false }
         return printer.status.filename == PrinterUploader.safeName(fileName)
@@ -185,11 +200,18 @@ final class PrintJobViewModel: ObservableObject {
         if case .uploading = activity { activity = .uploading(part) }
     }
 
-    private func use(_ loaded: Model) async {
-        geometry = await Task.detached { ModelAnalyzer.analyze(loaded) }.value
+    private func use(_ loaded: Model) async throws {
+        let analyzed = await Task.detached { ModelAnalyzer.analyze(loaded) }.value
+        try Task.checkCancellation()
+        geometry = analyzed
         model = loaded
         recommend()
+        placeModel()
         if geometry?.fitsBed == false { errorMessage = SlicerError.doesNotFit.localizedDescription }
+    }
+
+    private func placeModel() {
+        placedModel = model.map { (try? Slicer.placed($0, brim: settings?.brimWidth ?? 0)) ?? $0 }
     }
 
     private func recommend() {
@@ -214,7 +236,6 @@ final class PrintJobViewModel: ObservableObject {
         slotWarning = status.feedingWarning(expected: startedSlot)
     }
 
-    /// Opens the file of the running job once, unless the user has another file open.
     private func followPrintedFile() {
         let status = printer.status
         guard status.hasActiveJob, !status.jobID.isEmpty, status.jobID != followedJob, let name = status.filename else { return }
@@ -228,6 +249,8 @@ final class PrintJobViewModel: ObservableObject {
     }
 
     private func updateFilament() {
+        guard tray != knownTray else { return }
+        knownTray = tray
         let updated = SlicerProfiles.filament(for: tray)
         guard updated != filament else { return }
         filament = updated
@@ -241,9 +264,8 @@ final class PrintJobViewModel: ObservableObject {
         task = Task {
             do {
                 try await work()
-            } catch is CancellationError {
-                return
             } catch {
+                guard !Task.isCancelled else { return }
                 errorMessage = error.localizedDescription
             }
             if !Task.isCancelled { self.activity = .idle }

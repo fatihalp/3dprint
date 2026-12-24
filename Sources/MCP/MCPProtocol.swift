@@ -32,19 +32,21 @@ struct MCPArguments {
     let values: JSONObject
 
     func string(_ key: String) -> String? { values[key] as? String }
+    func nonEmptyString(_ key: String) -> String? { values.nonEmptyString(key) }
     func int(_ key: String) -> Int? { values[key] as? Int }
     func double(_ key: String) -> Double? { (values[key] as? NSNumber)?.doubleValue }
     func bool(_ key: String) -> Bool? { values[key] as? Bool }
 
     func requiredString(_ key: String) throws -> String {
-        guard let value = string(key), !value.isEmpty else { throw MCPToolError(message: "Missing required argument: \(key)") }
+        try required(nonEmptyString(key), key)
+    }
+
+    func required<Value>(_ value: Value?, _ key: String) throws -> Value {
+        guard let value else { throw MCPToolError(message: "Missing required argument '\(key)'.") }
         return value
     }
 
-    func requiredDouble(_ key: String) throws -> Double {
-        guard let value = double(key) else { throw MCPToolError(message: "Missing required argument '\(key)'.") }
-        return value
-    }
+    func requiredSlot() throws -> Int { try required(slot(), "slot") }
 
     func requiredChoice<Choice: RawRepresentable & CaseIterable>(_ type: Choice.Type, _ key: String) throws -> Choice where Choice.RawValue == String {
         let raw = try requiredString(key)
@@ -56,11 +58,8 @@ struct MCPArguments {
         return try Self.choice(type, raw, key: key)
     }
 
-    func slot(_ key: String = "slot", required: Bool = false) throws -> Int? {
-        guard let value = int(key) else {
-            if required { throw MCPToolError(message: "Specify \(key) 0..3 (A1..A4).") }
-            return nil
-        }
+    func slot() throws -> Int? {
+        guard let value = int("slot") else { return nil }
         guard PrinterLimits.canvasSlots.contains(value) else { throw MCPToolError(message: "Slot must be 0..3 (A1..A4), got \(value).") }
         return value
     }
@@ -78,7 +77,6 @@ struct MCPTool {
     let name: String
     let description: String
     let inputSchema: JSONObject
-    /// Slow work on this Mac, which must not hold back a stop command.
     var isIndependent = false
     let handler: (MCPArguments) async throws -> MCPToolResult
 
@@ -170,7 +168,6 @@ final class MCPServer: @unchecked Sendable {
         bridge.release()
     }
 
-    /// The printer accepts only a few clients, so this process gives up its place once the app is there.
     private func releaseWhenAppOpens() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: Self.handoverInterval)

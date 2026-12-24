@@ -8,71 +8,11 @@ enum SlicerError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notInstalled: return "ElegooSlicer bulunamadı. Dilimleme için Uygulamalar klasöründe kurulu olmalı."
-        case .doesNotFit: return "Model tablaya sığmıyor. Çevirmeyi deneyin."
-        case .failed(let reason): return "Dilimleme başarısız: \(reason)"
-        case .unexpected(let setting): return "Dilimleyici istenen ayarı uygulamadı: \(setting)"
+        case .notInstalled: return String(localized: "ElegooSlicer was not found. It must be installed in the Applications folder to slice.")
+        case .doesNotFit: return String(localized: "The model does not fit on the bed. Try turning it.")
+        case .failed(let reason): return String(localized: "Slicing failed: \(reason)")
+        case .unexpected(let setting): return String(localized: "The slicer did not apply the requested setting: \(setting)")
         }
-    }
-}
-
-/// ElegooSlicer's own presets for the Centauri Carbon 2 with a 0.4 mm nozzle.
-enum SlicerProfiles {
-    static let application = URL(fileURLWithPath: "/Applications/ElegooSlicer.app/Contents")
-    static let machine = "Elegoo Centauri Carbon 2 0.4 nozzle"
-    private static let suffix = " @ECC2"
-
-    private static let files: [String: URL] = {
-        let root = application.appending(path: "Resources/profiles/Elegoo")
-        let found = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-        return Dictionary(found.filter { $0.pathExtension == "json" }.map { ($0.deletingPathExtension().lastPathComponent, $0) }) { first, _ in first }
-    }()
-
-    /// The command line does not follow `inherits`, so the chain is merged here.
-    static func flattened(_ name: String) throws -> JSONObject {
-        guard let url = files[name], let data = try? Data(contentsOf: url), var preset = JSON.object(from: data) else {
-            throw files.isEmpty ? SlicerError.notInstalled : SlicerError.failed("\(name) profili yok")
-        }
-        guard let parent = preset.removeValue(forKey: "inherits") as? String, !parent.isEmpty else { return preset }
-        return try flattened(parent).merging(preset) { _, own in own }
-    }
-
-    /// Picks the profile by the name on the spool, then by its material type.
-    static func filament(for slot: FilamentSlot?) -> FilamentPreset {
-        let type = slot.map { baseMaterial($0.filamentType) } ?? ""
-        let material = type.isEmpty ? "PLA" : type
-        let name = (slot?.material ?? "").replacingOccurrences(of: "ELEGOO ", with: "", options: .caseInsensitive)
-        let candidates = [name, slot?.filamentType ?? "", material].filter { !$0.isEmpty }.map { "Elegoo \($0)\(suffix)" }
-        let known = candidates.lazy.compactMap { wanted in files.keys.first { $0.caseInsensitiveCompare(wanted) == .orderedSame } }
-        let found = known.compactMap(preset).first { baseMaterial($0.material) == material }
-        guard var preset = found else { return fallback }
-        if slot?.brand.caseInsensitiveCompare("ELEGOO") != .orderedSame {
-            preset.isKnownSpool = false
-            if preset.isPLA { preset.maximumFlow = min(preset.maximumFlow, unknownPLAFlow) }
-        }
-        return preset
-    }
-
-    private static let unknownPLAFlow = 16.0
-    private static var fallback: FilamentPreset {
-        FilamentPreset(name: "Elegoo PLA\(suffix)", material: "PLA", nozzle: 210, nozzleRange: 190...240, bed: 60, maximumFlow: unknownPLAFlow, isKnownSpool: false)
-    }
-
-    /// "PLA Matte", "PLA+" and "Rapid PLA" are all PLA to the heater.
-    static func baseMaterial(_ type: String) -> String {
-        let upper = type.uppercased()
-        return ["PETG", "PLA", "TPU", "ABS", "ASA", "PAHT", "PET-CF", "PC", "PA"].first { upper.contains($0) } ?? upper
-    }
-
-    private static func preset(_ name: String) -> FilamentPreset? {
-        guard let values = try? flattened(name) else { return nil }
-        func first(_ key: String) -> String { (values[key] as? [String])?.first ?? values.string(key) ?? "" }
-        guard let nozzle = Int(first("nozzle_temperature")), let bed = Int(first("textured_plate_temp_initial_layer")) else { return nil }
-        let low = Int(first("nozzle_temperature_range_low")) ?? nozzle, high = Int(first("nozzle_temperature_range_high")) ?? nozzle
-        return FilamentPreset(
-            name: name, material: first("filament_type"), nozzle: nozzle, nozzleRange: min(low, nozzle)...max(high, nozzle),
-            bed: bed, maximumFlow: Double(first("filament_max_volumetric_speed")) ?? 0
-        )
     }
 }
 
@@ -81,7 +21,6 @@ struct SlicedFile: Sendable {
     let report: GcodeReport
 }
 
-/// Runs ElegooSlicer one at a time, because copies running side by side mix up each other's settings.
 private actor SlicerQueue {
     static let shared = SlicerQueue()
 
@@ -103,7 +42,6 @@ enum Slicer {
     private static var binary: String { SlicerProfiles.application.appending(path: "MacOS/ElegooSlicer").path }
     private static let output = "plate_1.gcode"
 
-    /// Moves the model to its place on the bed, clear of the reserved corner and with room for the brim.
     static func placed(_ model: Model, brim: Int) throws -> Model {
         let (low, high) = model.bounds
         let size = high - low
@@ -126,10 +64,9 @@ enum Slicer {
         ])
 
         let raw = folder.appending(path: output)
-        guard FileManager.default.fileExists(atPath: raw.path) else { throw SlicerError.failed("G-code oluşmadı") }
-        let clean = try GcodeSanitizer.withoutBedLeveling(raw)
+        guard FileManager.default.fileExists(atPath: raw.path) else { throw SlicerError.failed(String(localized: "no G-code was created")) }
         let result = folder.appending(path: "\(PrinterUploader.safeName(model.name))_\(goal.rawValue)_\(filament.material).gcode")
-        try FileManager.default.copyItem(at: clean, to: result)
+        try GcodeSanitizer.withoutBedLeveling(raw).write(to: result)
         let report = try GcodeReader.read(result)
         try verify(report, settings: settings, filament: filament)
         return SlicedFile(url: result, report: report)
@@ -151,17 +88,17 @@ enum Slicer {
             let binary = binary
             try await SlicerQueue.shared.run { _ = try await ProcessRunner.run(binary, arguments: arguments, allowsEmptyOutput: true) }
         } catch let failure as ProcessFailure {
-            throw SlicerError.failed(failure.diagnostics.split(separator: "\n").last.map(String.init) ?? "çıkış kodu \(failure.status)")
+            throw SlicerError.failed(failure.diagnostics.split(separator: "\n").last.map(String.init) ?? String(localized: "exit code \(failure.status)"))
         }
     }
 
     private static func verify(_ report: GcodeReport, settings: PrintSettings, filament: FilamentPreset) throws {
-        if report.plate != PrinterBed.plateName { throw SlicerError.unexpected("tabla yüzü \(report.plate ?? "?")") }
-        if report.bedTemperature != settings.bed { throw SlicerError.unexpected("tabla \(report.bedTemperature ?? 0) °C") }
-        if report.nozzleTemperature != settings.nozzle { throw SlicerError.unexpected("nozul \(report.nozzleTemperature ?? 0) °C") }
-        if report.hasActiveLeveling { throw SlicerError.unexpected("tabla ölçümü") }
-        if report.material != filament.material { throw SlicerError.unexpected("malzeme \(report.material ?? "?")") }
-        if report.walls != "\(settings.wallLoops)" { throw SlicerError.unexpected("duvar \(report.walls ?? "?")") }
+        if report.plate != PrinterBed.plateName { throw SlicerError.unexpected(String(localized: "plate side \(report.plate ?? "?")")) }
+        if report.bedTemperature != settings.bed { throw SlicerError.unexpected(String(localized: "bed \(report.bedTemperature ?? 0) °C")) }
+        if report.nozzleTemperature != settings.nozzle { throw SlicerError.unexpected(String(localized: "nozzle \(report.nozzleTemperature ?? 0) °C")) }
+        if report.hasActiveLeveling { throw SlicerError.unexpected(String(localized: "bed leveling")) }
+        if report.material != filament.material { throw SlicerError.unexpected(String(localized: "material \(report.material ?? "?")")) }
+        if report.walls != "\(settings.wallLoops)" { throw SlicerError.unexpected(String(localized: "walls \(report.walls ?? "?")")) }
     }
 
     private static func writePreset(_ name: String, _ options: JSONObject, to url: URL) throws -> URL {
@@ -172,7 +109,7 @@ enum Slicer {
         default: preset["filament_settings_id"] = [name]
         }
         preset.merge(options) { _, new in new }
-        guard let data = JSON.data(preset) else { throw SlicerError.failed("\(name) yazılamadı") }
+        guard let data = JSON.data(preset) else { throw SlicerError.failed(String(localized: "\(name) could not be written")) }
         try data.write(to: url)
         return url
     }

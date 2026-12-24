@@ -8,7 +8,6 @@ final class CC2Client: @unchecked Sendable {
     private static let maximumMissedHeartbeats = 2
     private static let initialRequests: [PrinterCommand] = [.requestAttributes, .refreshStatus, .refreshCanvas, .requestStorage]
     private static let heartbeatPayload = Data(#"{"type":"PING"}"#.utf8)
-
     private static let registrationTimeout: TimeInterval = 5
     private static let resyncInterval: TimeInterval = 3
 
@@ -17,7 +16,6 @@ final class CC2Client: @unchecked Sendable {
     private let observers = OSAllocatedUnfairLock<[@Sendable (CC2Event) -> Void]>(initialState: [])
     private var session: Session?
 
-    /// The app and the MCP server it hosts watch the same connection, so together they use one printer slot.
     func observe(_ observer: @escaping @Sendable (CC2Event) -> Void) {
         observers.withLock { $0.append(observer) }
     }
@@ -28,7 +26,7 @@ final class CC2Client: @unchecked Sendable {
 
     func connect(_ settings: PrinterSettings) {
         queue.async { [self] in
-            tearDownSession()
+            closeSession()
             let session = Session(settings: settings, queue: queue)
             self.session = session
             session.transport.onConnected = { [weak self, weak session] in
@@ -49,7 +47,13 @@ final class CC2Client: @unchecked Sendable {
     }
 
     func disconnect() {
-        queue.async { [self] in tearDownSession() }
+        queue.async { [self] in closeSession() }
+    }
+
+    private func closeSession() {
+        guard session != nil else { return }
+        tearDownSession()
+        emit(.closed)
     }
 
     @discardableResult
@@ -102,21 +106,19 @@ final class CC2Client: @unchecked Sendable {
     }
 
     private func heartbeatTick(_ session: Session) {
-        guard session.isRegistered else {
-            session.registrationID = UUID().uuidString
-            session.transport.subscribe([session.registrationResponseTopic])
-            register(session)
+        if session.isRegistered { session.missedHeartbeats += 1 }
+        guard session.isRegistered, session.missedHeartbeats < Self.maximumMissedHeartbeats else {
+            renewRegistration(session)
             return
         }
-        session.missedHeartbeats += 1
-        if session.missedHeartbeats >= Self.maximumMissedHeartbeats {
-            session.missedHeartbeats = 0
-            session.registrationID = UUID().uuidString
-            session.transport.subscribe([session.registrationResponseTopic])
-            register(session)
-        } else {
-            publish(Self.heartbeatPayload, to: session.requestTopic, in: session)
-        }
+        publish(Self.heartbeatPayload, to: session.requestTopic, in: session)
+    }
+
+    private func renewRegistration(_ session: Session) {
+        session.missedHeartbeats = 0
+        session.registrationID = UUID().uuidString
+        session.transport.subscribe([session.registrationResponseTopic])
+        register(session)
     }
 
     private func register(_ session: Session) {
@@ -126,7 +128,7 @@ final class CC2Client: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + Self.registrationTimeout) { [weak self, weak session] in
             guard let self, let session, self.session === session, !session.isRegistered, session.registrationID == attempt,
                   !session.hasRegistrationAnswer else { return }
-            self.emit(.registration(.rejected("Yazıcı kayıt isteğine yanıt vermedi.")))
+            self.emit(.registration(.rejected(String(localized: "The printer did not answer the registration request."))))
         }
     }
 
@@ -164,7 +166,6 @@ final class CC2Client: @unchecked Sendable {
         }
     }
 
-    /// Broadcast packets carry only changes and are numbered, so a gap means a change was missed.
     private func resyncIfPacketsWereLost(_ json: JSONObject, in session: Session) {
         guard let id = json.int("id") else { return }
         defer { session.lastStatusID = id }
@@ -187,9 +188,9 @@ final class CC2Client: @unchecked Sendable {
     private static func registration(from json: JSONObject, rawText: String) -> SessionRegistration {
         if json.string("error")?.lowercased() == "ok" { return .accepted }
         if json.int("code") == 3 || json.string("error")?.lowercased().contains("too many clients") == true {
-            return .rejected("Yazıcıya çok fazla program bağlı. ElegooSlicer'ı veya telefon uygulamasını kapatın; kendiliğinden yeniden denenir.")
+            return .rejected(String(localized: "Too many programs are connected to the printer. Close ElegooSlicer or the phone app; the connection is retried automatically."))
         }
-        return .rejected("Yazıcı kaydı reddetti: \(rawText)")
+        return .rejected(String(localized: "The printer refused the registration: \(rawText)"))
     }
 }
 

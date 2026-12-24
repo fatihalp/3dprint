@@ -10,16 +10,16 @@ struct MenuBarPopoverView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
                     Text(printer.displayName).font(.title3.weight(.semibold))
-                    StatusPill(text: printer.phase.turkishLabel, tone: printer.phase.tone)
+                    StatusPill(text: printer.phase.title, tone: printer.phase.tone)
                 }
                 Spacer()
-                IconButton(systemImage: "macwindow", label: "Uygulamayı aç", action: openMainWindow)
-                IconButton(systemImage: "power", label: "3D Print'ten çık") { NSApp.terminate(nil) }
+                IconButton(systemImage: "macwindow", label: "Open app", action: openMainWindow)
+                IconButton(systemImage: "power", label: "Quit 3D Print") { NSApp.terminate(nil) }
             }
             if printer.isConnected {
                 content.skeleton(printer.isAwaitingTelemetry)
             } else {
-                Text(printer.isSearching ? "Yazıcı ağda aranıyor…" : "Bağlanmak için uygulamayı açın.").font(.callout).foregroundStyle(.secondary)
+                Text(printer.isSearching ? "Searching for the printer on the network…" : "Open the app to connect.").font(.callout).foregroundStyle(.secondary)
             }
         }
         .padding(Spacing.md)
@@ -32,9 +32,9 @@ struct MenuBarPopoverView: View {
             if printer.hasActiveJob {
                 HStack(spacing: Spacing.sm) {
                     JobThumbnail(image: printer.jobThumbnail, isLoading: false, size: 40)
-                    Text(printer.status.filename ?? "Süren baskı").font(.callout.weight(.medium)).lineLimit(2).truncationMode(.middle)
+                    Text(printer.status.filename ?? String(localized: "Current print")).font(.callout.weight(.medium)).lineLimit(2).truncationMode(.middle)
                 }
-                JobProgressBlock(status: printer.status, isPaused: printer.phase.isPaused, percentFont: .system(size: 36, weight: .light, design: .rounded))
+                JobProgressBlock(status: printer.status, isPaused: printer.phase.isPaused, isCompact: true)
                 if let reason = printer.status.pauseReason {
                     Label(reason, systemImage: "pause.circle.fill")
                         .font(.callout)

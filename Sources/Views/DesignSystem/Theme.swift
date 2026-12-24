@@ -15,7 +15,6 @@ enum Radius {
     static let lg: CGFloat = 20
 }
 
-/// The app is always dark. Layers get lighter towards the user, and nothing is pure black or pure white.
 enum Surface {
     static let canvas = Color(white: 0.085)
     static let panel = Color(white: 0.125)
@@ -24,7 +23,6 @@ enum Surface {
     static let selection = Color.accentColor.opacity(0.24)
 }
 
-/// Colour is kept for state, in softened shades.
 enum Tone {
     case neutral, info, positive, warning, critical
 

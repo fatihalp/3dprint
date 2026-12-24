@@ -19,7 +19,6 @@ struct CameraRequest: Sendable {
     var fillsFrame: Bool?
 }
 
-/// What only the open app can do for the MCP server: its window, its cameras and its printer connection.
 @MainActor
 final class AppHost {
     private let printer: PrinterViewModel
@@ -38,10 +37,9 @@ final class AppHost {
     func reconnect(with settings: PrinterSettings) { printer.reconnect(with: settings) }
     func disconnect() { printer.disconnect() }
 
-    /// Opens a file or a tab on the user's screen and reports what is shown. Nothing is sent to the printer.
     func show(_ file: URL?, layer: Int?, hidden: Set<PathKind>?, slot: Int?, tab: InspectorTab?) async throws -> String {
         if file != nil || layer != nil || slot != nil {
-            guard !job.isBusy else { throw OperationError(message: "Uygulama meşgul: \(job.activity.message ?? "")") }
+            guard !job.isBusy else { throw OperationError(message: String(localized: "The app is busy: \(job.activity.message ?? "")")) }
         }
         if let file { job.open(file) }
         if let slot { job.choose(slot: slot) }
@@ -49,7 +47,6 @@ final class AppHost {
         showWindow()
         while file != nil && job.isBusy { try await Task.sleep(for: .milliseconds(100)) }
         if let layer, let count = job.sliced?.report.layers.count, count > 0 { job.visibleLayer = layer.clamped(to: 1...count) }
-
         if let hidden { job.hiddenKinds = hidden }
 
         let null: Any = NSNull()
@@ -68,7 +65,6 @@ final class AppHost {
         ] as JSONObject, pretty: true)
     }
 
-    /// Shows the file of a print that was started over MCP.
     func follow(_ name: String, slot: Int) {
         guard !job.isBusy, let file = JobMemory.file(named: name) else { return }
         job.open(file)
@@ -149,7 +145,6 @@ extension [CameraProfile] {
 }
 
 extension CameraProfile {
-    /// Leaves out the password and the custom URL, which may contain one.
     var report: JSONObject {
         ["name": name, "brand": brand.rawValue, "host": ip, "port": port, "channel": channel, "password_saved": !password.isEmpty]
     }

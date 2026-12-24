@@ -20,6 +20,8 @@ if [[ -f "$DIR/assets/AppIcon.icns" ]]; then
     cp "$DIR/assets/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 fi
 
+cp -R "$DIR/Resources/"*.lproj "$RESOURCES/"
+
 cat > "$CONTENTS/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +31,12 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
     <string>3D Print</string>
     <key>CFBundleDisplayName</key>
     <string>3D Print</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>tr</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>tr</string>
+    </array>
     <key>CFBundleIdentifier</key>
     <string>com.visiosoft.3dprint</string>
     <key>CFBundleVersion</key>

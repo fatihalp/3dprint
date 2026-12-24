@@ -1,60 +1,8 @@
-import AppKit
 import Foundation
 import os
 
-struct OperationResult {
-    let isSuccess: Bool
-    let message: String
-
-    static func success(_ message: String) -> OperationResult { OperationResult(isSuccess: true, message: message) }
-    static func failure(_ message: String) -> OperationResult { OperationResult(isSuccess: false, message: message) }
-}
-
-struct OperationError: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
-}
-
-enum JobAction: String, CaseIterable {
-    case pause, resume, stop
-    case emergencyStop = "emergency_stop"
-}
-
-enum AxisAction: String, CaseIterable {
-    case home, move
-}
-
-enum CanvasAction: String, CaseIterable {
-    case refresh, load, unload, edit
-    case autoRefill = "auto_refill"
-}
-
-enum FileAction: String, CaseIterable {
-    case list, thumbnail, start, delete
-}
-
-enum CameraSource: String, CaseIterable {
-    case external, cc2
-}
-
-struct ControlChanges {
-    var nozzle: Int?
-    var bed: Int?
-    var speed: SpeedMode?
-    var light: Bool?
-    var modelFan: Int?
-    var auxFan: Int?
-    var caseFan: Int?
-}
-
-struct CaptureRequest {
-    var source = CameraSource.external
-    var cameraName: String?
-    var savePath: String?
-}
-
 final class PrinterBridge: @unchecked Sendable {
-    private struct State {
+    struct State {
         var settings = PrinterSettings()
         var status = PrinterStatus()
         var isConnected = false
@@ -65,9 +13,16 @@ final class PrinterBridge: @unchecked Sendable {
         var alertLog: [AlertRecord] = []
         var traffic: [TrafficEntry] = []
         var startedSlot: Int?
+
+        mutating func endSession() {
+            isConnected = false
+            status = PrinterStatus()
+            lastStatusAt = nil
+            disconnectReason = disconnectReason ?? "Disconnected"
+        }
     }
 
-    private struct AlertRecord {
+    struct AlertRecord {
         let code: Int
         let date: Date
     }
@@ -77,11 +32,10 @@ final class PrinterBridge: @unchecked Sendable {
     private static let trafficLimit = 300
     private static let reconnectAttempts = 40
 
-    private let client: CC2Client
+    let client: CC2Client
     private let printing: PrintService
-    private let state: OSAllocatedUnfairLock<State>
-    /// Set when the desktop app owns the connection; the bridge then only uses it.
-    private let host: AppHost?
+    let state: OSAllocatedUnfairLock<State>
+    let host: AppHost?
 
     init() {
         client = CC2Client()
@@ -102,17 +56,13 @@ final class PrinterBridge: @unchecked Sendable {
 
     var isConnected: Bool { state.withLock { $0.isConnected } }
 
-    /// Frees the printer's client slot; the next command connects again.
     func release() {
         guard host == nil else { return }
         client.disconnect()
-        state.withLock { state in
-            state.isConnected = false
-            state.status = PrinterStatus()
-        }
+        state.withLock { $0.endSession() }
     }
 
-    private var currentSettings: PrinterSettings {
+    var currentSettings: PrinterSettings {
         host == nil ? state.withLock { $0.settings } : PrinterSettingsStore.load()
     }
 
@@ -147,8 +97,7 @@ final class PrinterBridge: @unchecked Sendable {
                 state.settings.serialNumber = serialNumber
             }
             if let accessCode { state.settings.accessCode = accessCode.trimmingCharacters(in: .whitespacesAndNewlines) }
-            state.isConnected = false
-            state.status = PrinterStatus()
+            state.endSession()
             return state.settings
         }
         PrinterSettingsStore.save(settings)
@@ -313,7 +262,7 @@ final class PrinterBridge: @unchecked Sendable {
     }
 
     func sendRaw(method: Int, params: JSONObject) async -> OperationResult {
-        guard ![RPCMethod.startPrint, .autoLevel].contains(where: { $0.rawValue == method }) else {
+        guard !RPCMethod.canStartLeveling(method) else {
             return .failure("Method \(method) is not available here, because it can start heated bed leveling. Start prints with upload_and_print_gcode or manage_printer_files.")
         }
         return await whenConnected {
@@ -334,7 +283,7 @@ final class PrinterBridge: @unchecked Sendable {
     }
 
     func uploadAndPrint(path: String, startImmediately: Bool, allowMismatch: Bool, options: PrintOptions) async -> OperationResult {
-        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        let url = Self.file(path)
         guard FileManager.default.fileExists(atPath: url.path) else { return .failure("File not found: \(url.path)") }
         guard url.pathExtension.lowercased() == "gcode" else {
             return .failure("Only .gcode files are supported (got: \(url.lastPathComponent)). Use prepare_print for a model.")
@@ -346,7 +295,7 @@ final class PrinterBridge: @unchecked Sendable {
                     await refreshStatusAndCanvas()
                     let status = state.withLock { $0.status }
                     if let blocker = status.startBlocker { return .failure("Nothing was uploaded: \(blocker)") }
-                    let problems = report.problems + (allowMismatch ? [] : [report.mismatch(with: status.slotsByID[options.slot])].compactMap { $0 })
+                    let problems = report.problems + (allowMismatch ? [] : [report.mismatch(with: status.slot(options.slot))].compactMap { $0 })
                     guard problems.isEmpty else { return .failure("Nothing was uploaded: " + problems.joined(separator: " ")) }
                 }
                 let name = try await printing.upload(url, to: currentSettings)
@@ -358,160 +307,11 @@ final class PrinterBridge: @unchecked Sendable {
         }
     }
 
-    func preparePrint(path: String, goal: PrintGoal, slot: Int, turns: [Axis], overrides: JSONObject, usesAI: Bool) async -> OperationResult {
-        _ = await connectIfNeeded()
-        let tray = state.withLock { $0.status.slotsByID[slot] }
-        do {
-            let model = turns.reduce(try await ModelLoader.load(Self.file(path))) { $0.rotated(about: $1) }
-            let geometry = ModelAnalyzer.analyze(model)
-            let filament = SlicerProfiles.filament(for: tray)
-            let advice = PrintAdvisor.recommend(for: geometry, filament: filament, goal: goal)
-            var (settings, rejected) = advice.settings.merging(overrides, filament: filament, geometry: geometry)
-            var note: String?
-            if usesAI {
-                let advised = await askAI(about: settings, geometry: geometry, filament: filament, goal: goal)
-                settings = advised.settings
-                rejected += advised.rejected
-                note = advised.reason
-            }
-            let sliced = try await Slicer.slice(model, settings: settings, filament: filament, goal: goal)
-            return .success(JSON.string([
-                "gcode_path": sliced.url.path,
-                "geometry": geometry.report,
-                "filament_profile": filament.name,
-                "settings": settings.report,
-                "allowed_settings": PrintSettings.allowedReport(for: filament),
-                "reasons": advice.reasons,
-                "ai_note": note ?? NSNull(),
-                "ignored_overrides": rejected,
-                "minutes": sliced.report.seconds / 60,
-                "grams": sliced.report.grams,
-                "layers": sliced.report.layers.count,
-                "problems": sliced.report.problems
-            ] as JSONObject, pretty: true))
-        } catch {
-            return .failure(error.localizedDescription)
-        }
-    }
-
-    private func askAI(about settings: PrintSettings, geometry: ModelGeometry, filament: FilamentPreset, goal: PrintGoal) async -> AISuggestion {
-        guard let provider = PrintAI.available() else {
-            return AISuggestion(settings: settings, reason: "Bu Mac'te kullanılabilir yapay zeka yok.", rejected: [])
-        }
-        do {
-            let question = PrintAI.question(geometry: geometry, filament: filament, goal: goal, settings: settings, report: nil)
-            let answer = try await PrintAI.answer(to: question, from: provider)
-            return try PrintAI.suggestion(from: answer, current: settings, filament: filament, geometry: geometry)
-        } catch {
-            return AISuggestion(settings: settings, reason: PrintAI.explain(error), rejected: [])
-        }
-    }
-
-    func checkGcode(path: String, slot: Int?) async throws -> JSONObject {
-        let report = try GcodeReader.read(Self.file(path))
-        let null: Any = NSNull()
-        var result: JSONObject = [
-            "minutes": report.seconds / 60,
-            "grams": report.grams,
-            "layers": report.layers.count,
-            "material": report.material ?? null,
-            "plate": report.plate ?? null,
-            "nozzle_c": report.nozzleTemperature ?? null,
-            "bed_c": report.bedTemperature ?? null,
-            "layer_height": report.layerHeight ?? null,
-            "walls": report.walls ?? null,
-            "infill": report.infill ?? null,
-            "support": report.hasSupport,
-            "bed_leveling": report.hasActiveLeveling ? "in the file; switched off on upload" : "off",
-            "problems": report.problems
-        ]
-        if let slot {
-            if let error = await connectIfNeeded() {
-                result["slot_check"] = error
-            } else {
-                await refreshStatusAndCanvas()
-                let status = state.withLock { $0.status }
-                result["slot_check"] = report.mismatch(with: status.slotsByID[slot]) ?? "ok"
-                result["start_blocker"] = status.startBlocker ?? null
-            }
-        }
-        return result
-    }
-
-    func renderPreview(path: String, layer: Int?, turns: [Axis], angle: PreviewAngle, savePath: String?) async throws -> (data: Data, caption: String) {
-        let url = Self.file(path)
-        var model: Model?
-        var layers: [PathLayer] = []
-        var caption = url.lastPathComponent
-        if url.pathExtension.lowercased() == "gcode" {
-            let all = try GcodeReader.read(url).layers
-            guard !all.isEmpty else { throw OperationError(message: "The file has no print paths.") }
-            layers = Array(all.prefix((layer ?? all.count).clamped(to: 1...all.count)))
-            caption += ", layer \(layers.count) of \(all.count). "
-                + PathKind.allCases.map { "\($0.title): \($0.colorName)" }.joined(separator: ", ") + "."
-        } else {
-            let loaded = turns.reduce(try await ModelLoader.load(url)) { $0.rotated(about: $1) }
-            model = (try? Slicer.placed(loaded, brim: 0)) ?? loaded
-            let size = ModelAnalyzer.analyze(loaded).size
-            caption += String(format: ", %.0f × %.0f × %.0f mm.", size.x, size.y, size.z)
-        }
-        let data = try await PreviewSnapshot.jpeg(model: model, layers: layers, angle: angle)
-        return (data, caption + Self.save(data, to: savePath))
-    }
-
-    func showInApp(path: String?, layer: Int?, hidden: Set<PathKind>?, slot: Int?, tab: InspectorTab?) async throws -> String {
-        guard let host else { throw OperationError(message: "Open the 3D Print app first.") }
-        return try await host.show(path.map(Self.file), layer: layer, hidden: hidden, slot: slot, tab: tab)
-    }
-
-    func cameras(_ action: CameraAction, _ request: CameraRequest) async throws -> String {
-        if let host { return try await host.cameras(action, request) }
-        guard action == .list else { throw OperationError(message: "Open the 3D Print app first.") }
-        return JSON.string(["cameras": CameraRepository().loadProfiles().map(\.report)], pretty: true)
-    }
-
-    private static func file(_ path: String) -> URL {
+    static func file(_ path: String) -> URL {
         URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
     }
 
-    func captureImage(_ request: CaptureRequest) async throws -> (data: Data, caption: String) {
-        let camera = try selectCamera(for: request)
-        if camera.brand == .cc2Internal, await connectIfNeeded() == nil {
-            PrinterCommand.webcam(enabled: true).forEach { client.send($0) }
-        }
-        let printerIP = currentSettings.ip
-        let data = try await SnapshotService.capture(from: camera, printerHost: printerIP)
-        return (data, caption(for: data, camera: camera, savePath: request.savePath))
-    }
-
-    private func selectCamera(for request: CaptureRequest) throws -> CameraProfile {
-        let repository = CameraRepository()
-        let profiles = repository.loadProfiles()
-        if let name = request.cameraName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            return try profiles.named(name)
-        }
-        switch request.source {
-        case .cc2:
-            guard let internalCamera = profiles.first(where: { $0.brand == .cc2Internal }) else {
-                throw OperationError(message: "No CC2 internal camera is configured.")
-            }
-            return internalCamera
-        case .external:
-            let external = profiles.filter { $0.brand != .cc2Internal }
-            let selected = external.first { $0.id == repository.loadSelectedID() }
-            guard let camera = selected ?? external.first else {
-                throw OperationError(message: "No external camera is configured. Add one in the Camera Manager.")
-            }
-            return camera
-        }
-    }
-
-    private func caption(for data: Data, camera: CameraProfile, savePath: String?) -> String {
-        let dimensions = NSImage(data: data).map { " (\(Int($0.size.width))x\(Int($0.size.height)))" } ?? ""
-        return "Captured JPEG snapshot from \(camera.name) [\(camera.brand.rawValue)]\(dimensions), \(data.count) bytes at \(ISO8601DateFormatter().string(from: Date())).\(Self.save(data, to: savePath))"
-    }
-
-    private static func save(_ data: Data, to path: String?) -> String {
+    static func save(_ data: Data, to path: String?) -> String {
         guard let path = path?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { return "" }
         let url = file(path)
         do {
@@ -521,6 +321,11 @@ final class PrinterBridge: @unchecked Sendable {
         } catch {
             return " Failed to save to \(url.path): \(error.localizedDescription)."
         }
+    }
+
+    func showInApp(path: String?, layer: Int?, hidden: Set<PathKind>?, slot: Int?, tab: InspectorTab?) async throws -> String {
+        guard let host else { throw OperationError(message: "Open the 3D Print app first.") }
+        return try await host.show(path.map(Self.file), layer: layer, hidden: hidden, slot: slot, tab: tab)
     }
 
     private func whenConnected(_ operation: () async -> OperationResult) async -> OperationResult {
@@ -538,7 +343,7 @@ final class PrinterBridge: @unchecked Sendable {
         return .success(message)
     }
 
-    private func refreshStatusAndCanvas() async {
+    func refreshStatusAndCanvas() async {
         async let status = client.request(.refreshStatus, timeout: Self.refreshTimeout)
         async let canvas = client.request(.refreshCanvas, timeout: Self.refreshTimeout)
         _ = await (status, canvas)
@@ -550,7 +355,7 @@ final class PrinterBridge: @unchecked Sendable {
         }
     }
 
-    private func connectIfNeeded() async -> String? {
+    func connectIfNeeded() async -> String? {
         let (isConnected, settings, reason) = state.withLock { ($0.isConnected, $0.settings, $0.disconnectReason) }
         if isConnected { return nil }
         if host != nil { return reason ?? "The 3D Print app is not connected to the printer yet." }
@@ -559,7 +364,6 @@ final class PrinterBridge: @unchecked Sendable {
         }
         guard let error = await attemptConnection(settings.trimmed) else { return nil }
 
-        // The printer may have been given a new address, so look it up by serial number and retry once.
         var relocated = settings.trimmed
         guard let ip = await PrinterDiscovery.locate(serialNumber: relocated.serialNumber), ip != relocated.ip else { return error }
         relocated.ip = ip
@@ -582,11 +386,11 @@ final class PrinterBridge: @unchecked Sendable {
         switch event {
         case .connected:
             break
+        case .closed:
+            state.withLockUnchecked { $0.endSession() }
         case .disconnected(let reason, _):
             resumeWaiters { state in
-                state.isConnected = false
-                state.status = PrinterStatus()
-                state.lastStatusAt = nil
+                state.endSession()
                 state.disconnectReason = reason ?? "Disconnected"
             }
         case .registration(let registration):
@@ -595,7 +399,6 @@ final class PrinterBridge: @unchecked Sendable {
                 state.isConnected = message == nil
                 state.disconnectReason = message
             }
-            // A refused client gets no answers and would only occupy the printer's broker.
             if message != nil && host == nil { client.disconnect() }
         case .status(let payload, _):
             absorb(payload)

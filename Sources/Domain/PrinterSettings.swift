@@ -17,10 +17,6 @@ struct PrinterSettings: Equatable {
         let settings = trimmed
         return !settings.ip.isEmpty && !settings.serialNumber.isEmpty && !settings.accessCode.isEmpty
     }
-
-    var missingFieldsMessage: String? {
-        isComplete ? nil : "IP adresini, seri numarasını ve erişim kodunu girin."
-    }
 }
 
 enum PrinterSettingsStore {
@@ -57,7 +53,6 @@ enum PrinterSettingsStore {
         defaults.set(settings.accessCode, forKey: Key.accessCode)
     }
 
-    /// Stores a rediscovered address without touching credentials, which may come from the environment.
     static func updateIP(_ ip: String, forSerialNumber serialNumber: String) {
         let defaults = UserDefaults.standard
         guard defaults.string(forKey: Key.serialNumber) == serialNumber else { return }

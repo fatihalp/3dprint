@@ -3,13 +3,13 @@ import Foundation
 enum Format {
     static let unavailable = "—"
 
-    static func turkishDuration(_ seconds: Int) -> String {
+    static func duration(_ seconds: Int) -> String {
         let hours = seconds / 3600, minutes = seconds % 3600 / 60
-        return hours > 0 ? "\(hours) sa \(minutes) dk" : "\(minutes) dk"
+        return hours > 0 ? String(localized: "\(hours) h \(minutes) min") : String(localized: "\(minutes) min")
     }
 
     static func bytes(_ count: Int64) -> String {
-        count.formatted(.byteCount(style: .file).locale(Locale(identifier: "tr_TR")))
+        count.formatted(.byteCount(style: .file))
     }
 
     static func clock(_ date: Date) -> String {
@@ -33,7 +33,7 @@ enum Format {
     }
 
     static func percent(_ value: Int?) -> String {
-        value.map { "%\($0)" } ?? unavailable
+        value?.formatted(.percent) ?? unavailable
     }
 
     static func layers(current: Int?, total: Int?) -> String {
@@ -44,7 +44,7 @@ enum Format {
 
     static func remaining(_ seconds: Int?) -> String {
         guard let seconds, seconds > 0 else { return unavailable }
-        return "\(turkishDuration(seconds)) kaldı"
+        return String(localized: "\(duration(seconds)) left")
     }
 
     static func estimatedFinish(afterSeconds seconds: Int?, from now: Date = Date()) -> String {

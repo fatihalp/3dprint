@@ -11,7 +11,7 @@ struct ControlsTab: View {
     private static let presets = [
         TemperaturePreset(name: "PLA", nozzle: 215, bed: 60),
         TemperaturePreset(name: "PETG", nozzle: 240, bed: 75),
-        TemperaturePreset(name: "Soğut", nozzle: 0, bed: 0)
+        TemperaturePreset(name: String(localized: "Cool down"), nozzle: 0, bed: 0)
     ]
 
     @ObservedObject var printer: PrinterViewModel
@@ -27,9 +27,9 @@ struct ControlsTab: View {
                 LightToggleRow(printer: printer)
                 Divider()
                 HStack {
-                    Text("Yazıcının kamerası").font(.callout)
+                    Text("Printer camera").font(.callout)
                     Spacer()
-                    Button("Aç") { printer.perform(PrinterCommand.webcam(enabled: true)) }.buttonStyle(.bordered)
+                    Button("Turn on") { printer.perform(PrinterCommand.webcam(enabled: true)) }.buttonStyle(.bordered)
                 }
             }
             .card()
@@ -42,15 +42,15 @@ struct ControlsTab: View {
             }
             .card()
             Button(role: .destructive) { isConfirmingEmergencyStop = true } label: {
-                Text("Acil durdur").foregroundStyle(Tone.critical.color).frame(maxWidth: .infinity)
+                Text("Emergency stop").foregroundStyle(Tone.critical.color).frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
-            .confirmationDialog("Yazıcı hemen durdurulsun mu?", isPresented: $isConfirmingEmergencyStop) {
-                Button("Acil durdur", role: .destructive) { printer.perform(.emergencyStop) }
-                Button("Vazgeç", role: .cancel) {}
+            .confirmationDialog("Stop the printer immediately?", isPresented: $isConfirmingEmergencyStop) {
+                Button("Emergency stop", role: .destructive) { printer.perform(.emergencyStop) }
+                Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Bütün hareketler ve ısıtıcılar hemen kapanır. Süren baskı kaybolur.")
+                Text("All motion and heaters switch off at once. The current print is lost.")
             }
         }
         .onAppear(perform: seedTargets)
@@ -61,10 +61,10 @@ struct ControlsTab: View {
 
     private var temperatures: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            TemperatureStepper(label: "Nozul", live: printer.status.nozzleTemperature, value: $nozzleTarget, range: PrinterLimits.nozzleTemperature)
-            TemperatureStepper(label: "Tabla", live: printer.status.bedTemperature, value: $bedTarget, range: PrinterLimits.bedTemperature)
+            TemperatureStepper(label: "Nozzle", live: printer.status.nozzleTemperature, value: $nozzleTarget, range: PrinterLimits.nozzleTemperature)
+            TemperatureStepper(label: "Bed", live: printer.status.bedTemperature, value: $bedTarget, range: PrinterLimits.bedTemperature)
             HStack {
-                Menu("Hazır ayar") {
+                Menu("Presets") {
                     ForEach(Self.presets) { preset in
                         Button(preset.nozzle == 0 ? preset.name : "\(preset.name) · \(preset.nozzle) / \(preset.bed) °C") {
                             nozzleTarget = preset.nozzle
@@ -74,7 +74,7 @@ struct ControlsTab: View {
                 }
                 .fixedSize()
                 Spacer()
-                Button("Uygula") { printer.perform(.setTemperatures(nozzle: nozzleTarget, bed: bedTarget)) }.buttonStyle(.borderedProminent)
+                Button("Apply") { printer.perform(.setTemperatures(nozzle: nozzleTarget, bed: bedTarget)) }.buttonStyle(.borderedProminent)
             }
         }
         .card()
@@ -87,7 +87,7 @@ struct ControlsTab: View {
 }
 
 private struct TemperatureStepper: View {
-    let label: String
+    let label: LocalizedStringKey
     let live: Double?
     @Binding var value: Int
     let range: ClosedRange<Int>
@@ -96,18 +96,18 @@ private struct TemperatureStepper: View {
         HStack {
             VStack(alignment: .leading, spacing: 1) {
                 Text(label).font(.callout)
-                Text("Şu an \(Format.degrees(live))").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                Text("Now \(Format.degrees(live))").font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
             Spacer()
-            Text(value == 0 ? "Kapalı" : "\(value) °C").font(.callout).monospacedDigit()
-            Stepper("\(label) hedefi", value: $value, in: range, step: 5).labelsHidden()
+            Text(value == 0 ? "Off" : "\(value) °C").font(.callout).monospacedDigit()
+            Stepper("\(Text(label)) target", value: $value, in: range, step: 5).labelsHidden()
         }
     }
 }
 
 private struct AdvancedSection<Content: View>: View {
-    let title: String
-    var summary = ""
+    let title: LocalizedStringKey
+    var summary: LocalizedStringKey = ""
     @ViewBuilder var content: Content
     @State private var isExpanded = false
 
@@ -124,7 +124,7 @@ private struct AdvancedSection<Content: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(isExpanded ? "Açık" : "Kapalı")
+            .accessibilityValue(isExpanded ? "On" : "Off")
             if isExpanded { content }
         }
     }
@@ -139,9 +139,9 @@ private struct MotionControls: View {
     private var isLocked: Bool { printer.status.hasActiveJob }
 
     var body: some View {
-        AdvancedSection(title: "Hareket", summary: isLocked ? "Baskıda kapalı" : "") {
+        AdvancedSection(title: "Motion", summary: isLocked ? "Locked while printing" : "") {
             VStack(spacing: Spacing.sm) {
-                Picker("Adım", selection: $step) {
+                Picker("Step", selection: $step) {
                     ForEach(Self.steps, id: \.self) { Text("\(Int($0)) mm").tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -150,13 +150,13 @@ private struct MotionControls: View {
                     HStack {
                         Text(axis.rawValue.uppercased()).font(.callout).foregroundStyle(.secondary).frame(width: 20, alignment: .leading)
                         Button { printer.perform(.move(axis, by: -step)) } label: { Image(systemName: "minus").frame(maxWidth: .infinity) }
-                            .accessibilityLabel("\(axis.rawValue.uppercased()) eksi")
+                            .accessibilityLabel("\(axis.rawValue.uppercased()) minus")
                         Button { printer.perform(.move(axis, by: step)) } label: { Image(systemName: "plus").frame(maxWidth: .infinity) }
-                            .accessibilityLabel("\(axis.rawValue.uppercased()) artı")
-                        Button("Sıfırla") { printer.perform(.home(axes: axis.rawValue)) }
+                            .accessibilityLabel("\(axis.rawValue.uppercased()) plus")
+                        Button("Home") { printer.perform(.home(axes: axis.rawValue)) }
                     }
                 }
-                Button { printer.perform(.home(axes: "xyz")) } label: { Text("Hepsini sıfır noktasına götür").frame(maxWidth: .infinity) }
+                Button { printer.perform(.home(axes: "xyz")) } label: { Text("Home all axes").frame(maxWidth: .infinity) }
             }
             .buttonStyle(.bordered)
             .requiresConnection(!isLocked)
@@ -170,7 +170,7 @@ private struct CalibrationControls: View {
     private var isLocked: Bool { printer.status.hasActiveJob }
 
     var body: some View {
-        AdvancedSection(title: "Kalibrasyon", summary: isLocked ? "Baskıda kapalı" : "") {
+        AdvancedSection(title: "Calibration", summary: isLocked ? "Locked while printing" : "") {
             HStack(spacing: Spacing.xs) {
                 ForEach(Calibration.allCases) { calibration in
                     Button { printer.perform(.calibrate(calibration)) } label: { Text(calibration.title).frame(maxWidth: .infinity) }
@@ -186,12 +186,12 @@ private struct DeviceInfo: View {
     @ObservedObject var printer: PrinterViewModel
 
     var body: some View {
-        AdvancedSection(title: "Yazıcı bilgisi") {
+        AdvancedSection(title: "Printer information") {
             VStack(spacing: Spacing.xs) {
                 ValueRow(label: "Model", value: printer.status.modelName ?? "Elegoo Centauri Carbon 2")
-                ValueRow(label: "Yazılım", value: printer.status.firmwareVersion ?? Format.unavailable)
-                ValueRow(label: "Boş alan", value: Format.storage(free: printer.status.diskFreeBytes, total: printer.status.diskTotalBytes))
-                ValueRow(label: "IP adresi", value: printer.settings.ip.isEmpty ? Format.unavailable : printer.settings.ip)
+                ValueRow(label: "Firmware", value: printer.status.firmwareVersion ?? Format.unavailable)
+                ValueRow(label: "Free space", value: Format.storage(free: printer.status.diskFreeBytes, total: printer.status.diskTotalBytes))
+                ValueRow(label: "IP address", value: printer.settings.ip.isEmpty ? Format.unavailable : printer.settings.ip)
             }
         }
     }

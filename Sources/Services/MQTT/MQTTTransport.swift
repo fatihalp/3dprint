@@ -38,14 +38,14 @@ final class MQTTTransport: @unchecked Sendable {
 
     func open() {
         guard let port = NWEndpoint.Port(rawValue: configuration.port) else {
-            fail("Geçersiz bağlantı noktası.")
+            fail(String(localized: "Invalid port."))
             return
         }
         let connection = NWConnection(host: NWEndpoint.Host(configuration.host), port: port, using: .tcp)
         self.connection = connection
 
         connectTimer = makeTimer(after: Self.connectTimeout) { [weak self] in
-            self?.fail("Yazıcı yanıt vermedi. IP adresini, erişim kodunu ve Yalnız LAN ayarını denetleyin.")
+            self?.fail(String(localized: "The printer did not respond. Check the IP address, the access code and LAN Only Mode."))
         }
 
         connection.stateUpdateHandler = { [weak self, weak connection] state in
@@ -60,9 +60,9 @@ final class MQTTTransport: @unchecked Sendable {
                 ))
                 self.receive(on: connection)
             case .waiting:
-                self.fail("Yazıcıya ulaşılamıyor. Açık ve aynı ağda olduğundan emin olun.")
+                self.fail(String(localized: "The printer cannot be reached. Make sure it is on and on the same network."))
             case .failed(let error):
-                self.fail("Bağlanılamadı: \(error.localizedDescription)")
+                self.fail(String(localized: "Connection failed: \(error.localizedDescription)"))
             default:
                 break
             }
@@ -116,7 +116,7 @@ final class MQTTTransport: @unchecked Sendable {
             if let error {
                 self.fail(error.localizedDescription)
             } else if isComplete {
-                self.fail("Yazıcı bağlantıyı kapattı. Erişim kodunu denetleyin veya bağlı başka programları kapatın.", isRejection: !self.isAcknowledged)
+                self.fail(String(localized: "The printer closed the connection. Check the access code or close other connected programs."), isRejection: !self.isAcknowledged)
             } else {
                 self.receive(on: connection)
             }
@@ -129,7 +129,7 @@ final class MQTTTransport: @unchecked Sendable {
                 guard let packet = try parser.nextPacket() else { return }
                 handle(packet)
             } catch {
-                fail("Yazıcıdan bozuk veri geldi.")
+                fail(String(localized: "The printer sent broken data."))
             }
         }
     }
@@ -153,10 +153,9 @@ final class MQTTTransport: @unchecked Sendable {
         }
     }
 
-    /// The broker answers every ping, so prolonged silence means the printer has left this address.
     private func keepAlive() {
         guard DispatchTime.now() < lastReceivedAt + Self.maximumSilence else {
-            fail("Yazıcı yanıt vermeyi bıraktı.")
+            fail(String(localized: "The printer stopped responding."))
             return
         }
         send(MQTTCodec.pingRequest)
@@ -172,9 +171,9 @@ final class MQTTTransport: @unchecked Sendable {
 
     private static func rejectionReason(for code: UInt8) -> String {
         switch code {
-        case 4: return "Erişim kodu yanlış."
-        case 5: return "Yazıcı izin vermedi. Erişim kodunu ve Yalnız LAN ayarını denetleyin."
-        default: return "Yazıcı bağlantıyı reddetti (\(code))."
+        case 4: return String(localized: "Wrong access code.")
+        case 5: return String(localized: "The printer denied access. Check the access code and LAN Only Mode.")
+        default: return String(localized: "The printer refused the connection (\(Int(code))).")
         }
     }
 }

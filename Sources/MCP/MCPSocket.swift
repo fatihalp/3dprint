@@ -1,8 +1,6 @@
 import Darwin
 import Foundation
 
-/// Lets `--mcp` processes talk to the running app instead of opening their own printer connection,
-/// because the printer accepts only a few clients.
 enum MCPSocket {
     private static var path: String {
         let name = Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "3D Print"
@@ -11,7 +9,6 @@ enum MCPSocket {
         return folder.appending(path: "mcp.sock").path
     }
 
-    /// Serves MCP sessions inside the app.
     static func serve(with bridge: PrinterBridge) {
         guard !isAppRunning else { return }
         let listener = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -44,7 +41,6 @@ enum MCPSocket {
         return true
     }
 
-    /// Lets the running app handle one request.
     static func forward(_ line: Data) async -> Reply {
         await withCheckedContinuation { continuation in
             Thread.detachNewThread {

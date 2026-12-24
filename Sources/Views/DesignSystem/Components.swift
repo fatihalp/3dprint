@@ -1,10 +1,10 @@
 import SwiftUI
 
 struct SectionHeader<Trailing: View>: View {
-    let title: String
+    let title: LocalizedStringKey
     let trailing: Trailing
 
-    init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
+    init(_ title: LocalizedStringKey, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.trailing = trailing()
     }
@@ -21,7 +21,7 @@ struct SectionHeader<Trailing: View>: View {
 }
 
 extension SectionHeader where Trailing == EmptyView {
-    init(_ title: String) {
+    init(_ title: LocalizedStringKey) {
         self.init(title) { EmptyView() }
     }
 }
@@ -44,7 +44,7 @@ struct Banner: View {
     let systemImage: String
     let title: String
     var message: String?
-    var actionTitle: String?
+    var actionTitle: LocalizedStringKey?
     var action: (() -> Void)?
 
     var body: some View {
@@ -71,9 +71,8 @@ struct Banner: View {
     }
 }
 
-/// A value above its name, used wherever numbers stand side by side.
 struct Metric: View {
-    let label: String
+    let label: LocalizedStringKey
     let value: String
     var alignment: HorizontalAlignment = .leading
 
@@ -86,7 +85,6 @@ struct Metric: View {
     }
 }
 
-/// The four CANVAS slots. Used to pick a slot and to show which one is loaded.
 struct SlotPicker: View {
     let status: PrinterStatus
     let selection: Int?
@@ -95,7 +93,7 @@ struct SlotPicker: View {
     var body: some View {
         HStack(spacing: Spacing.xs) {
             ForEach(PrinterLimits.canvasSlots, id: \.self) { index in
-                let slot = status.slotsByID[index]
+                let slot = status.slot(index)
                 Button { onSelect(index) } label: {
                     VStack(spacing: Spacing.xs) {
                         Circle()
@@ -114,7 +112,7 @@ struct SlotPicker: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Yuva A\(index + 1), \(slot?.displayName ?? "bilinmiyor")")
+                .accessibilityLabel("Slot A\(index + 1), \(slot?.displayName ?? String(localized: "Unknown material"))")
                 .accessibilityAddTraits(selection == index ? [.isButton, .isSelected] : .isButton)
             }
         }
@@ -122,7 +120,7 @@ struct SlotPicker: View {
 }
 
 struct ValueRow: View {
-    let label: String
+    let label: LocalizedStringKey
     let value: String
 
     var body: some View {
@@ -137,8 +135,8 @@ struct ValueRow: View {
 }
 
 struct ToggleRow: View {
-    let title: String
-    var subtitle: String?
+    let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey?
     let value: Bool?
     let onChange: @MainActor @Sendable (Bool) -> Void
 
@@ -166,10 +164,10 @@ struct ToggleRow: View {
 }
 
 struct LabeledField<Content: View>: View {
-    let title: String
+    let title: LocalizedStringKey
     @ViewBuilder var content: Content
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
     }
@@ -184,7 +182,7 @@ struct LabeledField<Content: View>: View {
 
 struct IconButton: View {
     let systemImage: String
-    let label: String
+    let label: LocalizedStringKey
     var isDisabled = false
     let action: () -> Void
     @State private var isHovering = false
@@ -207,7 +205,7 @@ struct IconButton: View {
 }
 
 struct CopyButton: View {
-    let title: String
+    let title: LocalizedStringKey
     let text: String
     @State private var didCopy = false
 
@@ -220,7 +218,7 @@ struct CopyButton: View {
                 didCopy = false
             }
         } label: {
-            Label(didCopy ? "Kopyalandı" : title, systemImage: didCopy ? "checkmark" : "doc.on.doc")
+            Label(didCopy ? "Copied" : title, systemImage: didCopy ? "checkmark" : "doc.on.doc")
         }
         .contentTransition(.symbolEffect(.replace))
     }
@@ -258,7 +256,6 @@ struct CodeBlock: View {
     }
 }
 
-/// A segmented control that fills the width, so everything below it lines up.
 struct SegmentBar<Value: Hashable>: View {
     struct Segment: Identifiable {
         let value: Value
@@ -267,7 +264,7 @@ struct SegmentBar<Value: Hashable>: View {
         var id: Value { value }
     }
 
-    let label: String
+    let label: LocalizedStringKey
     let segments: [Segment]
     let selection: Value
     let onSelect: (Value) -> Void

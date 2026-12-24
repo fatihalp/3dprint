@@ -8,29 +8,29 @@ struct ConnectionSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
-            SheetHeader(title: "Yazıcı bağlantısı", subtitle: "Bu değerler yazıcının ekranında, Ayarlar › Ağ › Yalnız LAN altındadır.") {}
+            SheetHeader(title: String(localized: "Printer connection"), subtitle: String(localized: "These values are on the printer's screen under Settings › Network › LAN Only Mode.")) {}
 
             Form {
-                TextField("IP adresi", text: $printer.settings.ip, prompt: Text("192.168.1.50"))
-                TextField("Seri numarası", text: $printer.settings.serialNumber)
-                TextField("Erişim kodu", text: $printer.settings.accessCode).onSubmit { printer.connect() }
+                TextField("IP address", text: $printer.settings.ip, prompt: Text("192.168.1.50"))
+                TextField("Serial number", text: $printer.settings.serialNumber)
+                TextField("Access code", text: $printer.settings.accessCode).onSubmit { printer.connect() }
             }
             .textFieldStyle(.roundedBorder)
             .controlSize(.large)
 
             HStack(spacing: Spacing.xs) {
                 if isBusy { ProgressView().controlSize(.small) }
-                StatusPill(text: printer.linkMessage ?? printer.phase.turkishLabel, tone: printer.isConnected ? .positive : .warning)
+                StatusPill(text: printer.linkMessage ?? printer.phase.title, tone: printer.isConnected ? .positive : .warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             HStack(spacing: Spacing.sm) {
-                Button("Kapat") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if printer.isConnected || isBusy {
-                    Button(isBusy ? "Vazgeç" : "Bağlantıyı kes") { printer.disconnect() }
+                    Button(isBusy ? "Cancel" : "Disconnect") { printer.disconnect() }
                 }
-                Button(printer.isConnected ? "Yeniden bağlan" : "Bağlan") { printer.connect() }
+                Button(printer.isConnected ? "Reconnect" : "Connect") { printer.connect() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!printer.settings.isComplete || printer.link == .connecting)
@@ -59,13 +59,13 @@ struct MCPConfigPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            Text("Yapay zekaya bağla").font(.headline)
-            Text("Bu ayarı Claude gibi bir uygulamaya ekleyin; yazıcıyı izleyip yönetebilir.")
+            Text("Connect to AI").font(.headline)
+            Text("Add this configuration to an app such as Claude to let it watch and control the printer.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             CodeBlock(text: configuration)
-            CopyButton(title: "Ayarı kopyala", text: configuration)
+            CopyButton(title: "Copy configuration", text: configuration)
                 .buttonStyle(.borderedProminent)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }

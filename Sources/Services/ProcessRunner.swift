@@ -12,9 +12,21 @@ struct ProcessFailure: LocalizedError {
 
 private final class ProcessHandle: @unchecked Sendable {
     let process = Process()
+    private let lock = NSLock()
+    private var isCancelled = false
 
-    func terminate() {
-        if process.isRunning { process.terminate() }
+    func launch() throws {
+        try lock.withLock {
+            guard !isCancelled else { throw CancellationError() }
+            try process.run()
+        }
+    }
+
+    func cancel() {
+        lock.withLock {
+            isCancelled = true
+            if process.isRunning { process.terminate() }
+        }
     }
 }
 
@@ -24,15 +36,16 @@ enum ProcessRunner {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    continuation.resume(with: Result { try execute(handle.process, executable: executable, arguments: arguments, input: input, directory: directory, allowsEmptyOutput: allowsEmptyOutput) })
+                    continuation.resume(with: Result { try execute(handle, executable: executable, arguments: arguments, input: input, directory: directory, allowsEmptyOutput: allowsEmptyOutput) })
                 }
             }
         } onCancel: {
-            handle.terminate()
+            handle.cancel()
         }
     }
 
-    private static func execute(_ process: Process, executable: String, arguments: [String], input: Data?, directory: URL?, allowsEmptyOutput: Bool) throws -> Data {
+    private static func execute(_ handle: ProcessHandle, executable: String, arguments: [String], input: Data?, directory: URL?, allowsEmptyOutput: Bool) throws -> Data {
+        let process = handle.process
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         if let directory { process.currentDirectoryURL = directory }
@@ -43,8 +56,11 @@ enum ProcessRunner {
         process.standardOutput = stdout
         process.standardError = stderr
 
-        try process.run()
-        if let input { stdin.fileHandleForWriting.write(input) }
+        try handle.launch()
+        if let input {
+            _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
+        }
         try? stdin.fileHandleForWriting.close()
 
         let diagnostics = DiagnosticsReader(stderr.fileHandleForReading)

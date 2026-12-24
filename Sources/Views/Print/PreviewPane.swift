@@ -7,19 +7,14 @@ struct PreviewPane: View {
 
     private var layers: [PathLayer] { job.sliced?.report.layers ?? [] }
 
-    private var placedModel: Model? {
-        guard let model = job.model else { return nil }
-        return (try? Slicer.placed(model, brim: job.settings?.brimWidth ?? 0)) ?? model
-    }
-
     private var partColor: NSColor { slotColor.isEmpty ? .systemOrange : NSColor(Color(hex: slotColor)) }
 
     var body: some View {
         BedSceneView(
-            model: placedModel, color: partColor, layers: layers, layersID: job.sliced?.id, visibleLayer: job.visibleLayer,
+            model: job.placedModel, color: partColor, layers: layers, layersID: job.sliced?.id, visibleLayer: job.visibleLayer,
             hiddenKinds: job.hiddenKinds, camera: camera
         )
-        .accessibilityLabel("Tabla önizlemesi")
+        .accessibilityLabel("Bed preview")
         .ignoresSafeArea()
         .overlay(alignment: .topTrailing) { legend.padding(.top, 40).padding(.trailing, Spacing.sm) }
         .overlay(alignment: .bottom) {
@@ -34,9 +29,9 @@ struct PreviewPane: View {
 
     private var zoomButtons: some View {
         VStack(spacing: 0) {
-            IconButton(systemImage: "plus", label: "Yakınlaştır") { camera.zoomIn() }
-            IconButton(systemImage: "minus", label: "Uzaklaştır") { camera.zoomOut() }
-            IconButton(systemImage: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", label: "Sığdır") { camera.fit() }
+            IconButton(systemImage: "plus", label: "Zoom in") { camera.zoomIn() }
+            IconButton(systemImage: "minus", label: "Zoom out") { camera.zoomOut() }
+            IconButton(systemImage: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", label: "Fit") { camera.fit() }
         }
         .padding(2)
         .glassEffect(in: Capsule())
@@ -62,7 +57,7 @@ struct PreviewPane: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(kind.title)
-                    .accessibilityValue(isHidden ? "Gizli" : "Görünür")
+                    .accessibilityValue(isHidden ? "Hidden" : "Visible")
                 }
             }
             .padding(.horizontal, Spacing.sm)
@@ -76,9 +71,9 @@ struct PreviewPane: View {
     private var controls: some View {
         if layers.count > 1 {
             HStack(spacing: Spacing.sm) {
-                Text("Katman").font(.callout)
-                Slider(value: Binding(get: { Double(job.visibleLayer) }, set: { job.visibleLayer = Int($0) }), in: 1...Double(layers.count)) { Text("Katman") }.labelsHidden()
-                    .accessibilityLabel("Katman")
+                Text("Layer").font(.callout)
+                Slider(value: Binding(get: { Double(job.visibleLayer) }, set: { job.visibleLayer = Int($0) }), in: 1...Double(layers.count)) { Text("Layer") }.labelsHidden()
+                    .accessibilityLabel("Layer")
                 Text("\(job.visibleLayer) / \(layers.count)").font(.callout).monospacedDigit().frame(width: 84, alignment: .trailing)
             }
             .padding(Spacing.sm)
@@ -88,10 +83,10 @@ struct PreviewPane: View {
                 if let size = job.geometry?.size {
                     Text(String(format: "%.0f × %.0f × %.0f mm", size.x, size.y, size.z)).font(.callout).monospacedDigit()
                 }
-                Menu("Çevir") {
-                    Button("Öne yatır") { job.rotate(about: .x) }
-                    Button("Yana yatır") { job.rotate(about: .y) }
-                    Button("Tabla üzerinde döndür") { job.rotate(about: .z) }
+                Menu("Turn") {
+                    Button("Tip forward") { job.rotate(about: .x) }
+                    Button("Tip sideways") { job.rotate(about: .y) }
+                    Button("Turn on the bed") { job.rotate(about: .z) }
                 }
                 .fixedSize()
                 .disabled(job.isBusy)

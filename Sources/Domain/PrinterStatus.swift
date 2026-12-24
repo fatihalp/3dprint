@@ -27,7 +27,6 @@ enum MachineStatus: Int {
     }
 }
 
-/// `machine_status.sub_status` codes that change what the printer is really doing while `status` stays "printing".
 enum PrintingStage {
     static let pausing = 2501
     static let paused: Set<Int> = [2502, 2505]
@@ -58,6 +57,11 @@ enum PrinterPhase: Equatable {
         }
     }
 
+    var title: String {
+        if self == .idle { return String(localized: "Ready") }
+        return String(localized: String.LocalizationValue(label))
+    }
+
     var isPaused: Bool { self == .paused }
 }
 
@@ -66,11 +70,11 @@ enum SlotState {
 
     var label: String {
         switch self {
-        case .loaded: return "Takılı"
-        case .error: return "Hata"
-        case .preloaded: return "Hazır"
-        case .empty: return "Boş"
-        case .standby: return "Bekliyor"
+        case .loaded: return String(localized: "Loaded")
+        case .error: return String(localized: "Error")
+        case .preloaded: return String(localized: "Ready")
+        case .empty: return String(localized: "Empty")
+        case .standby: return String(localized: "Waiting")
         }
     }
 }
@@ -97,15 +101,15 @@ struct FilamentSlot: Identifiable, Equatable {
     }
 
     var shortLabel: String {
-        if isEmpty { return "Boş" }
+        if isEmpty { return String(localized: "Empty") }
         let label = filamentType.isEmpty ? material : filamentType
-        return label.isEmpty ? "—" : label
+        return label.isEmpty ? Format.unavailable : label
     }
 
     var displayName: String {
-        if isEmpty { return "Boş" }
+        if isEmpty { return String(localized: "Empty") }
         if !material.isEmpty { return material }
-        return filamentType.isEmpty ? "Bilinmiyor" : filamentType
+        return filamentType.isEmpty ? String(localized: "Unknown material") : filamentType
     }
 
     var editableProfile: FilamentProfile {
@@ -162,23 +166,17 @@ struct PrinterStatus: Equatable {
         var x: Double?
         var y: Double?
         var z: Double?
-
-        var isKnown: Bool { x != nil && y != nil && z != nil }
     }
 
     struct FanSpeeds: Equatable {
         var model: Int?
         var aux: Int?
         var chassis: Int?
-
-        var isKnown: Bool { model != nil && aux != nil && chassis != nil }
     }
 
     private static let resumedAfterSeconds = 5
 
     var hasTelemetry = false
-    /// True once a full status reply has arrived. The broadcast packets only carry changes, so before that
-    /// missing values mean "not received yet", never "idle".
     private(set) var hasSnapshot = false
     var printerName: String?
     var modelName: String?
@@ -207,9 +205,6 @@ struct PrinterStatus: Equatable {
     var activeTrayID: Int?
     var diskTotalBytes: Int64?
     var diskFreeBytes: Int64?
-    /// The printer sends an error once and soon reports an empty list again, even while the job stays paused by it.
-    /// So the last error is kept until the job prints on, ends or is replaced. Only the print time shows that reliably:
-    /// it stands still during a pause, while the stage codes also change when filament is loaded or pulled back.
     private(set) var alerts: [Int] = []
     private var elapsedAtAlert: Int?
     private(set) var jobID = ""
@@ -242,10 +237,9 @@ struct PrinterStatus: Equatable {
         return .unknown
     }
 
-    /// Auto-refill may switch to another spool, which matters when that spool is a different material or colour.
     func feedingWarning(expected slot: Int) -> String? {
         guard hasActiveJob, currentLayer ?? 0 > 0, let activeTrayID, activeTrayID >= 0, activeTrayID != slot else { return nil }
-        return "A\(slot + 1) seçildi, yazıcı A\(activeTrayID + 1) yuvasından besliyor."
+        return String(localized: "A\(slot + 1) was chosen, but the printer feeds from A\(activeTrayID + 1).")
     }
 
     var hasActiveJob: Bool {
@@ -257,10 +251,9 @@ struct PrinterStatus: Equatable {
 
     var isPrinting: Bool { phase == .printing }
 
-    /// Why the job stands still; nil when it does not.
     var pauseReason: String? {
         guard phase == .paused || phase == .pausing else { return nil }
-        return alerts.isEmpty ? "Yazıcı bir neden bildirmedi." : alertText
+        return alerts.isEmpty ? String(localized: "The printer gave no reason.") : alertText
     }
 
     var alertText: String { alerts.map { "\(PrinterAlert.describe($0)) (\($0))." }.joined(separator: "\n") }
@@ -272,21 +265,18 @@ struct PrinterStatus: Equatable {
         elapsedAtAlert = elapsedSeconds
     }
 
-    /// A new job may start only when the full status is known and nothing is running, paused or in error.
     var startBlocker: String? {
-        if let code = exceptions.first(where: PrinterAlert.isBlocking) { return "Yazıcı hata veriyor: \(PrinterAlert.describe(code)) (\(code))" }
-        guard hasSnapshot else { return "Yazıcının tam durumu henüz alınamadı." }
+        if let code = exceptions.first(where: PrinterAlert.isBlocking) { return String(localized: "The printer reports an error: \(PrinterAlert.describe(code)) (\(String(code)))") }
+        guard hasSnapshot else { return String(localized: "The full printer status has not arrived yet.") }
         switch phase {
-        case .idle, .completed: return hasActiveJob ? "Yazıcıda süren bir iş var." : nil
-        default: return "Yazıcı hazır değil (\(phase.turkishLabel))."
+        case .idle, .completed: return hasActiveJob ? String(localized: "The printer has a job in progress.") : nil
+        default: return String(localized: "The printer is not ready (\(phase.title)).")
         }
     }
 
     var speedLabel: String? { speedModeCode.map(SpeedMode.label(forCode:)) }
 
-    var slotsByID: [Int: FilamentSlot] {
-        Dictionary(slots.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
-    }
+    func slot(_ id: Int) -> FilamentSlot? { slots.first { $0.id == id } }
 
     mutating func apply(_ payload: JSONObject, isSnapshot: Bool = false) {
         let previousJob = jobID
@@ -319,7 +309,6 @@ struct PrinterStatus: Equatable {
     }
 
     private mutating func applyStorage(_ payload: JSONObject) {
-        // File listings also carry a "total", but there it counts files.
         guard payload["file_list"] == nil else { return }
         if let total = (payload.firstValue(forKeys: ["total", "total_size", "capacity"]) as? NSNumber)?.int64Value {
             diskTotalBytes = total
@@ -376,7 +365,10 @@ struct PrinterStatus: Equatable {
     private mutating func applyCanvas(_ payload: JSONObject) {
         guard let canvas = payload.object("canvas_info") ?? (payload["canvas_list"] != nil ? payload : nil) else { return }
         if let refill = canvas.bool("auto_refill") { autoRefill = refill }
-        if let active = canvas.int("active_tray_id") { activeTrayID = active }
+        if let active = canvas.int("active_tray_id") {
+            activeTrayID = active
+            for index in slots.indices { slots[index].isActive = slots[index].id == active }
+        }
         guard let trays = canvas.objects("canvas_list")?.first?.objects("tray_list") else { return }
         slots = trays
             .compactMap { tray in tray.int("tray_id").map { FilamentSlot(id: $0, tray: tray, activeTrayID: activeTrayID) } }

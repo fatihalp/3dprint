@@ -7,9 +7,9 @@ enum PrintGoal: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
-        case .draft: return "Hızlı taslak"
-        case .normal: return "Normal"
-        case .strong: return "Sağlam"
+        case .draft: return String(localized: "Fast draft")
+        case .normal: return String(localized: "Normal")
+        case .strong: return String(localized: "Strong")
         }
     }
 
@@ -28,16 +28,15 @@ enum InfillPattern: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .rectilinear: return "Düz çizgi"
-        case .grid: return "Izgara"
-        case .gyroid: return "Gyroid"
-        case .lightning: return "Yıldırım"
-        case .adaptiveCubic: return "Uyarlamalı küp"
+        case .rectilinear: return String(localized: "Straight lines")
+        case .grid: return String(localized: "Grid")
+        case .gyroid: return String(localized: "Gyroid")
+        case .lightning: return String(localized: "Lightning")
+        case .adaptiveCubic: return String(localized: "Adaptive cubic")
         }
     }
 }
 
-/// ElegooSlicer's filament profile for this printer, reduced to what the app decides on.
 struct FilamentPreset: Sendable, Equatable {
     var name: String
     var material: String
@@ -45,14 +44,12 @@ struct FilamentPreset: Sendable, Equatable {
     var nozzleRange: ClosedRange<Int>
     var bed: Int
     var maximumFlow: Double
-    /// False when the slot does not name an ELEGOO spool, so the profile is only a guess.
     var isKnownSpool = true
 
     var isPLA: Bool { material == "PLA" }
     var bedRange: ClosedRange<Int> { max(0, bed - 5)...min(PrinterLimits.bedTemperature.upperBound, bed + 5) }
 }
 
-/// The only settings the user, the advisor or an AI may change, each with its safe range.
 struct PrintSettings: Sendable, Equatable {
     static let layerRange = 0.12...0.28
     static let wallRange = 1...6
@@ -100,7 +97,6 @@ struct PrintSettings: Sendable, Equatable {
         ]
     }
 
-    /// Applies suggested values. Anything unknown, of the wrong type or outside its range is ignored and listed.
     func merging(_ values: JSONObject, filament: FilamentPreset, geometry: ModelGeometry) -> (settings: PrintSettings, rejected: [String]) {
         var result = self
         var rejected: [String] = []
@@ -138,7 +134,6 @@ struct PrintSettings: Sendable, Equatable {
             case "nozzle": whole(key, value, filament.nozzleRange, \.nozzle)
             case "bed": whole(key, value, filament.bedRange, \.bed)
             case "support":
-                // Dropping support that the shape needs is not an optimisation.
                 if let flag = value as? Bool, flag || !geometry.needsSupport { result.support = flag } else { rejected.append(key) }
             case "infill_pattern":
                 if let pattern = (value as? String).flatMap(InfillPattern.init) { result.infillPattern = pattern } else { rejected.append(key) }
@@ -149,7 +144,6 @@ struct PrintSettings: Sendable, Equatable {
         return (result, rejected)
     }
 
-    /// Slicer keys that differ from the ElegooSlicer profile.
     func processOptions(for goal: PrintGoal) -> JSONObject {
         func text(_ value: Double) -> String { String(format: "%.2f", value) }
         var options: JSONObject = [
@@ -179,7 +173,6 @@ struct PrintSettings: Sendable, Equatable {
             "curr_bed_type": PrinterBed.plateName
         ]
         if goal == .draft {
-            // Without these the profile adds solid layers back for strength.
             options.merge([
                 "top_shell_thickness": "0", "bottom_shell_thickness": "0",
                 "ensure_vertical_shell_thickness": "none", "support_base_pattern_spacing": "8"

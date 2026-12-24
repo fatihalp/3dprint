@@ -21,9 +21,9 @@ struct PrintTab: View {
                 if job.isPrintingShownFile { progress }
                 if job.model != nil { goalPicker }
                 SlotPicker(status: printer.status, selection: job.slot) { job.choose(slot: $0) }.disabled(job.isBusy)
-                if let sliced = job.sliced { SliceSummary(report: sliced.report) }
+                summary
                 if let settings = Binding($job.settings) {
-                    SettingsCard(settings: settings, filament: job.filament, geometry: job.geometry, isEditing: $isEditing)
+                    SettingsCard(settings: settings, filament: job.filament, geometry: job.geometry, isEditing: $isEditing).disabled(job.isBusy)
                     advice
                 } else if let report = job.sliced?.report {
                     GcodeSettings(report: report)
@@ -47,14 +47,26 @@ struct PrintTab: View {
         }
     }
 
+    @ViewBuilder
+    private var summary: some View {
+        if let sliced = job.sliced {
+            SliceSummary(report: sliced.report)
+        } else if job.activity == .opening || job.activity == .slicing {
+            SliceSummary(report: GcodeReport()).skeleton(true)
+        }
+        if job.activity == .opening && job.settings == nil {
+            SettingsGrid.placeholder.card().skeleton(true)
+        }
+    }
+
     private var dropArea: some View {
         VStack(spacing: Spacing.md) {
             Image(systemName: "cube.transparent").font(.system(size: 44, weight: .ultraLight)).foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
             VStack(spacing: Spacing.xxs) {
-                Text("Dosyayı buraya bırakın").font(.title3.weight(.semibold))
-                Text("STL, OBJ, 3MF veya G-code").font(.callout).foregroundStyle(.secondary)
+                Text("Drop a file here").font(.title3.weight(.semibold))
+                Text("STL, OBJ, 3MF or G-code").font(.callout).foregroundStyle(.secondary)
             }
-            Button("Dosya seç") { isChoosingFile = true }.buttonStyle(.borderedProminent).controlSize(.large)
+            Button("Choose file") { isChoosingFile = true }.buttonStyle(.borderedProminent).controlSize(.large)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 56)
@@ -65,31 +77,30 @@ struct PrintTab: View {
         HStack {
             Text(job.fileName ?? "").font(.headline).lineLimit(1).truncationMode(.middle)
             Spacer()
-            IconButton(systemImage: "xmark", label: "Dosyayı kapat") { job.clear() }
+            IconButton(systemImage: "xmark", label: "Close file") { job.clear() }
         }
     }
 
     private var progress: some View {
-        JobProgressBlock(status: printer.status, isPaused: printer.phase.isPaused, percentFont: .system(size: 36, weight: .light, design: .rounded)).card()
+        JobProgressBlock(status: printer.status, isPaused: printer.phase.isPaused, isCompact: true).card()
     }
 
-    /// A print whose file is not on this Mac, for example one started on the printer's screen.
     private var runningJob: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             HStack(spacing: Spacing.sm) {
                 JobThumbnail(image: printer.jobThumbnail, isLoading: false, size: 72)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(printer.status.filename ?? "Süren baskı").font(.headline).lineLimit(2).truncationMode(.middle)
-                    Text("Dosyası bu Mac'te bulunamadı.").font(.callout).foregroundStyle(.secondary)
+                    Text(printer.status.filename ?? String(localized: "Current print")).font(.headline).lineLimit(2).truncationMode(.middle)
+                    Text("Its file was not found on this Mac.").font(.callout).foregroundStyle(.secondary)
                 }
             }
-            JobProgressBlock(status: printer.status, isPaused: printer.phase.isPaused, percentFont: .system(size: 36, weight: .light, design: .rounded))
+            JobProgressBlock(status: printer.status, isPaused: printer.phase.isPaused, isCompact: true)
         }
         .card()
     }
 
     private var goalPicker: some View {
-        SegmentBar(label: "Amaç", segments: PrintGoal.allCases.map { .init(value: $0, title: $0.title) }, selection: job.goal, onSelect: job.choose(goal:))
+        SegmentBar(label: "Goal", segments: PrintGoal.allCases.map { .init(value: $0, title: $0.title) }, selection: job.goal, onSelect: job.choose(goal:))
         .disabled(job.isBusy)
     }
 
@@ -103,7 +114,7 @@ struct PrintTab: View {
             if let provider = job.aiProvider {
                 Button {
                     if provider.isCloud { isConfirmingAI = true } else { job.askAI() }
-                } label: { Label("Yapay zeka ile iyileştir", systemImage: "sparkles") }
+                } label: { Label("Improve with AI", systemImage: "sparkles") }
                     .buttonStyle(.bordered)
                     .padding(.top, Spacing.xxs)
                     .disabled(job.isBusy)
@@ -116,13 +127,13 @@ struct PrintTab: View {
 
     private func aiConsent(_ provider: PrintAI.Provider) -> some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            Text("\(provider.title) bu bilgileri alacak").font(.headline)
-            Text("Yalnız aşağıdaki sayılar gider. Dosya, dosya adı ve yazıcı bilgisi gitmez.").font(.caption).foregroundStyle(.secondary)
+            Text("\(provider.title) will receive this information").font(.headline)
+            Text("Only the numbers below are sent. The file, its name and printer data stay here.").font(.caption).foregroundStyle(.secondary)
             ScrollView {
                 CodeBlock(text: job.aiQuestion ?? "")
             }
             .frame(height: 240)
-            Button("Gönder") {
+            Button("Send") {
                 isConfirmingAI = false
                 job.askAI()
             }
@@ -146,25 +157,25 @@ struct PrintTab: View {
         } label: {
             HStack(spacing: Spacing.xs) {
                 if job.isBusy { ProgressView().controlSize(.small) }
-                Text(job.activity.message ?? (job.sliced == nil ? "Dilimle" : "Yazdır"))
+                Text(job.activity.message ?? (job.sliced == nil ? String(localized: "Slice") : String(localized: "Print")))
             }
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.large)
         .disabled(job.isBusy || (job.sliced == nil ? job.geometry?.fitsBed != true : job.blocker != nil))
-        .confirmationDialog("Baskı başlasın mı?", isPresented: $isConfirmingPrint) {
-            Button("Yazdır") { job.print(onStarted: onStarted) }
-            Button("Vazgeç", role: .cancel) {}
+        .confirmationDialog("Start printing?", isPresented: $isConfirmingPrint) {
+            Button("Print") { job.print(onStarted: onStarted) }
+            Button("Cancel", role: .cancel) {}
         } message: {
             Text(confirmation)
         }
     }
 
     private var confirmation: String {
-        let slot = job.tray.map { "A\($0.id + 1) yuvasındaki makara gerçekten \($0.displayName) mı?" } ?? ""
+        let slot = job.tray.map { String(localized: "Does slot A\($0.id + 1) really hold \($0.displayName)?") } ?? ""
         let report = job.sliced?.report
-        return "Tabla boş ve temiz mi? \(slot)\n\(Format.turkishDuration(report?.seconds ?? 0)), \(Int((report?.grams ?? 0).rounded())) g. Tabla ölçümü kapalı."
+        return String(localized: "Is the bed empty and clean? \(slot)\n\(Format.duration(report?.seconds ?? 0)), \(Int((report?.grams ?? 0).rounded())) g. Bed leveling is off.")
     }
 }
 
@@ -173,43 +184,45 @@ private struct SliceSummary: View {
 
     var body: some View {
         HStack {
-            Metric(label: "Süre", value: Format.turkishDuration(report.seconds))
+            Metric(label: "Time", value: Format.duration(report.seconds))
             Spacer()
             Metric(label: "Filament", value: "\(Int(report.grams.rounded())) g")
             Spacer()
-            Metric(label: "Katman", value: "\(report.layers.count)")
+            Metric(label: "Layer", value: "\(report.layers.count)")
             Spacer()
-            Metric(label: "Destek", value: report.hasSupport ? "Var" : "Yok")
+            Metric(label: "Support", value: report.hasSupport ? String(localized: "Yes") : String(localized: "None"))
         }
         .card()
     }
 }
 
-/// Settings of a ready G-code file, which can be read but not changed.
 private struct GcodeSettings: View {
     let report: GcodeReport
 
     var body: some View {
         SettingsGrid(items: [
-            ("Malzeme", report.material ?? Format.unavailable),
-            ("Tabla yüzü", report.plate == PrinterBed.plateName ? "Dokulu PEI (A)" : report.plate ?? Format.unavailable),
-            ("Nozul", report.nozzleTemperature.map { "\($0) °C" } ?? Format.unavailable),
-            ("Tabla", report.bedTemperature.map { "\($0) °C" } ?? Format.unavailable),
-            ("Katman", report.layerHeight.map { "\($0) mm" } ?? Format.unavailable),
-            ("Duvar", report.walls ?? Format.unavailable),
-            ("Dolgu", report.infill.map { "%" + $0.replacingOccurrences(of: "%", with: "") } ?? Format.unavailable),
-            ("Tabla ölçümü", "Kapalı")
+            ("Material", report.material ?? Format.unavailable),
+            ("Plate side", report.plate == PrinterBed.plateName ? String(localized: "Textured PEI (A)") : report.plate ?? Format.unavailable),
+            ("Nozzle", report.nozzleTemperature.map { "\($0) °C" } ?? Format.unavailable),
+            ("Bed", report.bedTemperature.map { "\($0) °C" } ?? Format.unavailable),
+            ("Layer", report.layerHeight.map { "\($0) mm" } ?? Format.unavailable),
+            ("Walls", report.walls ?? Format.unavailable),
+            ("Infill", Format.percent(report.infill.flatMap { Int($0.replacingOccurrences(of: "%", with: "")) })),
+            ("Bed leveling", String(localized: "Off"))
         ])
         .card()
     }
 }
 
 struct SettingsGrid: View {
-    let items: [(String, String)]
+    static let placeholder = SettingsGrid(items: Array(repeating: ("Material", Format.unavailable), count: 8))
+
+    let items: [(label: LocalizedStringKey, value: String)]
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: Spacing.sm) {
-            ForEach(items, id: \.0) { label, value in
+            ForEach(items.indices, id: \.self) { index in
+                let (label, value) = items[index]
                 VStack(alignment: .leading, spacing: 1) {
                     Text(label).font(.caption).foregroundStyle(.secondary)
                     Text(value).font(.callout.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)

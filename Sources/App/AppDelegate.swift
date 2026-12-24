@@ -93,25 +93,25 @@ enum MainMenu {
     static func make() -> NSMenu {
         let main = NSMenu()
         main.addItem(submenu(title: "3D Print", items: [
-            item("3D Print Hakkında", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item(String(localized: "About 3D Print"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
-            item("3D Print'i Gizle", #selector(NSApplication.hide(_:)), key: "h"),
-            item("Diğerlerini Gizle", #selector(NSApplication.hideOtherApplications(_:)), key: "h", modifiers: [.command, .option]),
+            item(String(localized: "Hide 3D Print"), #selector(NSApplication.hide(_:)), key: "h"),
+            item(String(localized: "Hide Others"), #selector(NSApplication.hideOtherApplications(_:)), key: "h", modifiers: [.command, .option]),
             .separator(),
-            item("3D Print'ten Çık", #selector(NSApplication.terminate(_:)), key: "q")
+            item(String(localized: "Quit 3D Print"), #selector(NSApplication.terminate(_:)), key: "q")
         ]))
-        main.addItem(submenu(title: "Düzen", items: [
-            item("Geri Al", Selector(("undo:")), key: "z"),
-            item("Yinele", Selector(("redo:")), key: "z", modifiers: [.command, .shift]),
+        main.addItem(submenu(title: String(localized: "Edit"), items: [
+            item(String(localized: "Undo"), Selector(("undo:")), key: "z"),
+            item(String(localized: "Redo"), Selector(("redo:")), key: "z", modifiers: [.command, .shift]),
             .separator(),
-            item("Kes", #selector(NSText.cut(_:)), key: "x"),
-            item("Kopyala", #selector(NSText.copy(_:)), key: "c"),
-            item("Yapıştır", #selector(NSText.paste(_:)), key: "v"),
-            item("Tümünü Seç", #selector(NSText.selectAll(_:)), key: "a")
+            item(String(localized: "Cut"), #selector(NSText.cut(_:)), key: "x"),
+            item(String(localized: "Copy"), #selector(NSText.copy(_:)), key: "c"),
+            item(String(localized: "Paste"), #selector(NSText.paste(_:)), key: "v"),
+            item(String(localized: "Select All"), #selector(NSText.selectAll(_:)), key: "a")
         ]))
-        main.addItem(submenu(title: "Pencere", items: [
-            item("Küçült", #selector(NSWindow.performMiniaturize(_:)), key: "m"),
-            item("Kapat", #selector(NSWindow.performClose(_:)), key: "w")
+        main.addItem(submenu(title: String(localized: "Window"), items: [
+            item(String(localized: "Minimize"), #selector(NSWindow.performMiniaturize(_:)), key: "m"),
+            item(String(localized: "Close"), #selector(NSWindow.performClose(_:)), key: "w")
         ]))
         return main
     }

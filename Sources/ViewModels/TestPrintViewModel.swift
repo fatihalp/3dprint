@@ -2,7 +2,6 @@ import AppKit
 import Combine
 import Foundation
 
-/// The one-touch test print: slices the test part, sends it, starts it and keeps a camera picture of every step.
 @MainActor
 final class TestPrintViewModel: ObservableObject {
     enum Activity: Equatable {
@@ -14,9 +13,9 @@ final class TestPrintViewModel: ObservableObject {
 
         var message: String? {
             switch self {
-            case .slicing: return "Test parçası hazırlanıyor…"
-            case .uploading(let part): return "Yazıcıya gönderiliyor… %\(Int(part * 100))"
-            case .starting: return "Baskı başlatılıyor…"
+            case .slicing: return String(localized: "Preparing the test part…")
+            case .uploading(let part): return String(localized: "Sending to the printer… \(Format.percent(Int(part * 100)))")
+            case .starting: return String(localized: "Starting the print…")
             case .idle, .printing, .finished, .stopped: return nil
             }
         }
@@ -31,7 +30,6 @@ final class TestPrintViewModel: ObservableObject {
     }
 
     private static let finishedLayerShare = 0.98
-    /// The head needs a moment to move away from the finished part.
     private static let parkingTime: Duration = .seconds(8)
 
     @Published private(set) var activity = Activity.idle
@@ -49,8 +47,7 @@ final class TestPrintViewModel: ObservableObject {
     private var fileName = ""
     private(set) var slot = 0
     private var wasSeenPrinting = false
-    private var highestLayer = 0
-    /// The printer keeps reporting the last layer of the previous job until the new one reaches its first.
+    @Published private var highestLayer = 0
     private var staleLayer: Int?
 
     init(printer: PrinterViewModel, camera: CameraViewModel) {
@@ -65,19 +62,17 @@ final class TestPrintViewModel: ObservableObject {
     var isPreparing: Bool { activity.message != nil }
     var isBusy: Bool { isPreparing || activity == .printing }
     var isShown: Bool { activity != .idle || errorMessage != nil }
-    /// Once the start command is on its way, only stopping the print helps.
     var canCancel: Bool { isPreparing && activity != .starting }
 
     var currentStep: TestPart.Step? {
         activity == .printing && highestLayer > 0 ? TestPart.Step.allCases.first { !completedSteps.contains($0) } : nil
     }
 
-    /// Prints from the wanted slot, or from the first one with filament when that slot is empty.
     func start(slot wanted: Int) {
         guard !isBusy else { return }
         reset()
-        let slots = printer.status.slotsByID
-        slot = slots[wanted]?.isEmpty == false ? wanted : PrinterLimits.canvasSlots.first { slots[$0]?.isEmpty == false } ?? wanted
+        let status = printer.status
+        slot = ([wanted] + PrinterLimits.canvasSlots).first { status.slot($0)?.isEmpty == false } ?? wanted
         let slot = slot, target = printer.settings
         activity = .slicing
         camera.watch()
@@ -86,7 +81,7 @@ final class TestPrintViewModel: ObservableObject {
         task = Task {
             do {
                 try checkPrinter()
-                let filament = SlicerProfiles.filament(for: printer.status.slotsByID[slot])
+                let filament = SlicerProfiles.filament(for: printer.status.slot(slot))
                 let sliced = try await Slicer.slice(TestPart.model, settings: TestPart.settings(for: filament), filament: filament, goal: .normal)
                 try Task.checkCancellation()
                 try checkPrinter(report: sliced.report)
@@ -111,7 +106,6 @@ final class TestPrintViewModel: ObservableObject {
         }
     }
 
-    /// Stops the preparation. A print that already runs is stopped with the print controls.
     func cancel() {
         guard canCancel else { return }
         task?.cancel()
@@ -138,7 +132,7 @@ final class TestPrintViewModel: ObservableObject {
     }
 
     private func checkPrinter(report: GcodeReport? = nil) throws {
-        let mismatch = report.flatMap { $0.problems.first ?? $0.mismatch(with: printer.status.slotsByID[slot]) }
+        let mismatch = report.flatMap { $0.problems.first ?? $0.mismatch(with: printer.status.slot(slot)) }
         if let blocker = printer.startBlocker ?? mismatch { throw OperationError(message: blocker) }
     }
 
@@ -147,7 +141,6 @@ final class TestPrintViewModel: ObservableObject {
     }
 
     private func follow(_ status: PrinterStatus) {
-        // Without the full status, as after a dropped connection, a missing job means nothing.
         guard activity == .printing, status.hasSnapshot else { return }
         guard status.hasActiveJob, status.filename == fileName else {
             if wasSeenPrinting { end(status) }
@@ -163,7 +156,6 @@ final class TestPrintViewModel: ObservableObject {
         for step in TestPart.Step.allCases where step != .finish && !completedSteps.contains(step) && layer > step.lastLayer(in: layers) {
             complete(step)
         }
-        objectWillChange.send()
     }
 
     private func end(_ status: PrinterStatus) {

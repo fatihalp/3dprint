@@ -29,6 +29,10 @@ enum RPCMethod: Int {
     case editFilament = 2003
     case setAutoRefill = 2004
     case canvasStatus = 2005
+
+    static func canStartLeveling(_ method: Int) -> Bool {
+        [RPCMethod.startPrint, .autoLevel].contains { $0.rawValue == method }
+    }
 }
 
 enum PrinterLimits {
@@ -36,7 +40,6 @@ enum PrinterLimits {
     static let bedTemperature = 0...110
     static let fanPercent = 0...100
     static let canvasSlots = 0...3
-    static let canvasSlotCount = 4
 }
 
 enum SpeedMode: Int, CaseIterable, Identifiable {
@@ -61,6 +64,21 @@ enum SpeedMode: Int, CaseIterable, Identifiable {
     static func label(forCode code: Int) -> String {
         SpeedMode(rawValue: code)?.label ?? "Mode \(code)"
     }
+
+    var title: String { String(localized: String.LocalizationValue(label)) }
+
+    var factor: Double {
+        switch self {
+        case .silent: return 0.5
+        case .balanced: return 1
+        case .sport: return 1.3
+        case .ludicrous: return 1.6
+        }
+    }
+
+    static var explanation: String {
+        String(localized: "Relative to Balanced: Silent 0.5x · Balanced 1x · Sport 1.3x · Ludicrous 1.6x. Estimates: Elegoo uses these factors for the earlier Centauri Carbon and has published none for the Centauri Carbon 2.")
+    }
 }
 
 enum Calibration: String, CaseIterable, Identifiable {
@@ -80,9 +98,9 @@ enum Calibration: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .vibration: return "Titreşim"
-        case .pid: return "Isıtıcı"
-        case .selfCheck: return "Denetim"
+        case .vibration: return String(localized: "Vibration")
+        case .pid: return String(localized: "Heaters")
+        case .selfCheck: return String(localized: "Self-check")
         }
     }
 }
@@ -123,7 +141,6 @@ struct PrinterCommand: @unchecked Sendable {
     let params: JSONObject
     let followUps: [PrinterCommand]
 
-    /// The printer answers job commands only after acting on them; stopping took about ten seconds when measured.
     var timeout: TimeInterval {
         let slow: [RPCMethod] = [.startPrint, .pausePrint, .stopPrint, .resumePrint]
         return slow.contains { $0.rawValue == method } ? 20 : 5
@@ -142,30 +159,29 @@ struct PrinterCommand: @unchecked Sendable {
 }
 
 extension PrinterCommand {
-    static let refreshStatus = PrinterCommand(.status, label: "Durum okuma", followUps: [])
-    static let refreshCanvas = PrinterCommand(.canvasStatus, label: "Yuvaları okuma", followUps: [])
-    static let requestAttributes = PrinterCommand(.attributes, label: "Yazıcı bilgisi", followUps: [])
-    static let requestStorage = PrinterCommand(.storageInfo, label: "Boş alan", followUps: [])
-    static let pause = PrinterCommand(.pausePrint, label: "Duraklatma")
-    static let resume = PrinterCommand(.resumePrint, label: "Sürdürme")
-    static let stop = PrinterCommand(.stopPrint, label: "Durdurma")
-    static let emergencyStop = PrinterCommand(.emergencyStop, label: "Acil durdurma")
+    static let refreshStatus = PrinterCommand(.status, label: String(localized: "Read status"), followUps: [])
+    static let refreshCanvas = PrinterCommand(.canvasStatus, label: String(localized: "Read slots"), followUps: [])
+    static let requestAttributes = PrinterCommand(.attributes, label: String(localized: "Printer information"), followUps: [])
+    static let requestStorage = PrinterCommand(.storageInfo, label: String(localized: "Free space"), followUps: [])
+    static let pause = PrinterCommand(.pausePrint, label: String(localized: "Pause print"))
+    static let resume = PrinterCommand(.resumePrint, label: String(localized: "Resume printing"))
+    static let stop = PrinterCommand(.stopPrint, label: String(localized: "Stop printing"))
+    static let emergencyStop = PrinterCommand(.emergencyStop, label: String(localized: "Emergency stop command"))
 
     static func listFiles(limit: Int = 100) -> PrinterCommand {
-        PrinterCommand(.listFiles, label: "Dosya listesi", params: ["storage_media": "local", "offset": 0, "limit": limit], followUps: [])
+        PrinterCommand(.listFiles, label: String(localized: "List files"), params: ["storage_media": "local", "offset": 0, "limit": limit], followUps: [])
     }
 
     static func fileThumbnail(_ filename: String) -> PrinterCommand {
-        PrinterCommand(.fileThumbnail, label: "Küçük resim", params: ["storage_media": "local", "file_name": filename], followUps: [])
+        PrinterCommand(.fileThumbnail, label: String(localized: "Thumbnail"), params: ["storage_media": "local", "file_name": filename], followUps: [])
     }
 
     static func deleteFile(_ filename: String) -> PrinterCommand {
-        PrinterCommand(.deleteFile, label: "Silme: \(filename)", params: ["storage_media": "local", "file_path": [filename]])
+        PrinterCommand(.deleteFile, label: String(localized: "Delete: \(filename)"), params: ["storage_media": "local", "file_path": [filename]])
     }
 
-    /// Same fields as ElegooSlicer sends. `printer_check` is heated bed leveling and stays off; layout "A" is the textured side.
     static func startFile(_ filename: String, options: PrintOptions) -> PrinterCommand {
-        PrinterCommand(.startPrint, label: "Başlatma: \(filename)", params: [
+        PrinterCommand(.startPrint, label: String(localized: "Start: \(filename)"), params: [
             "filename": filename,
             "storage_media": "local",
             "config": [
@@ -180,7 +196,7 @@ extension PrinterCommand {
 
     static func home(axes: String) -> PrinterCommand {
         let normalized = axes.lowercased()
-        return PrinterCommand(.homeAxes, label: "Sıfır noktası: \(normalized.uppercased())", params: ["homed_axes": normalized])
+        return PrinterCommand(.homeAxes, label: String(localized: "Home: \(normalized.uppercased())"), params: ["homed_axes": normalized])
     }
 
     static func move(_ axis: Axis, by distance: Double) -> PrinterCommand {
@@ -197,11 +213,11 @@ extension PrinterCommand {
     }
 
     static func setSpeed(_ mode: SpeedMode) -> PrinterCommand {
-        PrinterCommand(.setSpeedMode, label: "Hız: \(mode.turkishLabel)", params: ["mode": mode.rawValue])
+        PrinterCommand(.setSpeedMode, label: String(localized: "Speed: \(mode.title)"), params: ["mode": mode.rawValue])
     }
 
     static func setLight(on: Bool) -> PrinterCommand {
-        PrinterCommand(.setLight, label: "Işık: \(on ? "açık" : "kapalı")", params: ["power": on ? 1 : 0])
+        PrinterCommand(.setLight, label: on ? String(localized: "Light: on") : String(localized: "Light: off"), params: ["power": on ? 1 : 0])
     }
 
     static func setTemperatures(nozzle: Int? = nil, bed: Int? = nil) -> PrinterCommand {
@@ -217,7 +233,7 @@ extension PrinterCommand {
             params["heater_bed"] = clamped
             parts.append("\(clamped)°")
         }
-        return PrinterCommand(.setTemperatures, label: "Sıcaklık: " + parts.joined(separator: " / "), params: params)
+        return PrinterCommand(.setTemperatures, label: String(localized: "Temperature: ") + parts.joined(separator: " / "), params: params)
     }
 
     static func setFans(model: Int? = nil, aux: Int? = nil, case caseFan: Int? = nil) -> PrinterCommand {
@@ -225,31 +241,31 @@ extension PrinterCommand {
         if let model { params["fan"] = fanPWM(percent: model) }
         if let aux { params["aux_fan"] = fanPWM(percent: aux) }
         if let caseFan { params["box_fan"] = fanPWM(percent: caseFan) }
-        return PrinterCommand(.setFans, label: "Fanlar", params: params)
+        return PrinterCommand(.setFans, label: String(localized: "Fans"), params: params)
     }
 
     static func webcam(enabled: Bool) -> [PrinterCommand] {
-        var commands = [PrinterCommand(.setWebcam, label: enabled ? "Kamerayı açma" : "Kamerayı kapatma", params: ["enable": enabled], followUps: [])]
+        var commands = [PrinterCommand(.setWebcam, label: enabled ? String(localized: "Turn camera on") : String(localized: "Turn camera off"), params: ["enable": enabled], followUps: [])]
         if enabled {
-            commands.append(PrinterCommand(.startVideoStream, label: "Görüntüyü başlatma", params: ["Enable": 1], followUps: []))
+            commands.append(PrinterCommand(.startVideoStream, label: String(localized: "Start video"), params: ["Enable": 1], followUps: []))
         }
         return commands
     }
 
     static func loadFilament(slot: Int) -> PrinterCommand {
         let slot = clampedSlot(slot)
-        return PrinterCommand(.loadFilament, label: "Yükleme: A\(slot + 1)", params: ["canvas_id": 0, "tray_id": slot], followUps: canvasFollowUps)
+        return PrinterCommand(.loadFilament, label: String(localized: "Load: A\(slot + 1)"), params: ["canvas_id": 0, "tray_id": slot], followUps: canvasFollowUps)
     }
 
     static func unloadFilament(slot: Int) -> PrinterCommand {
         let slot = clampedSlot(slot)
-        return PrinterCommand(.unloadFilament, label: "Çıkarma: A\(slot + 1)", params: ["canvas_id": 0, "tray_id": slot], followUps: canvasFollowUps)
+        return PrinterCommand(.unloadFilament, label: String(localized: "Unload: A\(slot + 1)"), params: ["canvas_id": 0, "tray_id": slot], followUps: canvasFollowUps)
     }
 
     static func editFilament(slot: Int, profile: FilamentProfile) -> PrinterCommand {
         let slot = clampedSlot(slot)
         let type = profile.type.isEmpty ? FilamentProfile.defaultType : profile.type
-        return PrinterCommand(.editFilament, label: "Makara bilgisi: A\(slot + 1)", params: [
+        return PrinterCommand(.editFilament, label: String(localized: "Spool details: A\(slot + 1)"), params: [
             "canvas_id": 0,
             "tray_id": slot,
             "brand": profile.brand.isEmpty ? FilamentProfile.defaultBrand : profile.brand,
@@ -263,7 +279,7 @@ extension PrinterCommand {
     }
 
     static func setAutoRefill(_ enabled: Bool) -> PrinterCommand {
-        PrinterCommand(.setAutoRefill, label: "Yedek makara: \(enabled ? "açık" : "kapalı")", params: ["auto_refill": enabled], followUps: canvasFollowUps)
+        PrinterCommand(.setAutoRefill, label: enabled ? String(localized: "Backup spool: on") : String(localized: "Backup spool: off"), params: ["auto_refill": enabled], followUps: canvasFollowUps)
     }
 
     private static let canvasFollowUps: [PrinterCommand] = [.refreshStatus, .refreshCanvas]

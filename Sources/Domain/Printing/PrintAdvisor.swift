@@ -5,7 +5,6 @@ struct PrintAdvice: Sendable, Equatable {
     var reasons: [String]
 }
 
-/// Rule-based recommendation: ElegooSlicer's profile values, changed only where the shape or material gives a reason.
 enum PrintAdvisor {
     static let supportThresholdCm2 = 1.0
 
@@ -29,41 +28,41 @@ enum PrintAdvisor {
             settings.lineWidth = 0.55
             settings.topLayers = 2
             settings.bottomLayers = 2
-            reasons.append("Büyük parça: tek kalın duvar ve az dolgu süreyi en çok kısaltır. Dayanıklı olmaz.")
+            reasons.append(String(localized: "Large part: a single thick wall and little infill save the most time. It will not be strong."))
         case .draft:
-            reasons.append("Kalın katman ve az dolgu, hızlı deneme için.")
+            reasons.append(String(localized: "Thick layers and little infill for a quick trial."))
         case .normal where geometry.longestSide < smallSide:
             settings.layerHeight = 0.16
-            reasons.append("Küçük parça: ince katman ayrıntıyı korur, süreyi az uzatır.")
+            reasons.append(String(localized: "Small part: thin layers keep the detail and cost little time."))
         case .normal where isLarge:
             settings.wallLoops = 4
-            reasons.append("Büyük parça: 4 duvar, dolguyu artırmaktan daha çok sağlamlık verir.")
+            reasons.append(String(localized: "Large part: 4 walls add more strength than extra infill."))
         case .normal:
-            reasons.append("ElegooSlicer'ın standart profili, bir duvar fazlasıyla.")
+            reasons.append(String(localized: "ElegooSlicer's standard profile with one extra wall."))
         case .strong:
-            reasons.append("Yükü duvarlar taşır: 5 duvar ve her yöne dayanan gyroid dolgu.")
+            reasons.append(String(localized: "Walls carry the load: 5 walls and gyroid infill that resists every direction."))
         }
 
         if geometry.needsSupport {
             settings.support = true
-            reasons.append(String(format: "Altı boşta %.0f cm² yüzey var: destek açık.", geometry.overhangCm2))
+            reasons.append(String(localized: "\(Int(geometry.overhangCm2.rounded())) cm² has nothing underneath: support is on."))
         }
 
         let isUnsteady = geometry.contactCm2 < smallContactCm2 || geometry.slenderness > slender
         if isUnsteady {
             settings.brimWidth = 8
             settings.wallSpeed = min(settings.wallSpeed, 120)
-            reasons.append("Tablaya az değiyor: geniş kenarlık ve yavaş duvar devrilmeyi önler.")
+            reasons.append(String(localized: "Little contact with the bed: a wide brim and slow walls keep it from tipping."))
         }
         if !filament.isKnownSpool {
-            reasons.append(String(format: "Yazıcı makaranın markasını bilmiyor: akış en çok %g mm³/s.", filament.maximumFlow))
+            reasons.append(String(localized: "The printer does not know the spool's brand: flow is limited to \(filament.maximumFlow.formatted()) mm³/s."))
         }
         applyMaterial(filament, to: &settings, reasons: &reasons)
 
         let room = Int(geometry.maximumBrim)
         if settings.brimWidth > room {
             settings.brimWidth = room
-            reasons.append("Tabla neredeyse dolu: kenarlık \(room) mm ile sınırlı.")
+            reasons.append(String(localized: "The bed is almost full: the brim is limited to \(room) mm."))
         }
         return PrintAdvice(settings: settings, reasons: reasons)
     }
@@ -97,14 +96,14 @@ enum PrintAdvisor {
         case "PLA": break
         case "PETG":
             settings.wallSpeed = min(settings.wallSpeed, 140)
-            reasons.append("PETG: duvar yavaşlatıldı, ip bırakması azalır.")
+            reasons.append(String(localized: "PETG: slower walls reduce stringing."))
         case "TPU":
             settings.wallSpeed = min(settings.wallSpeed, 60)
             settings.firstLayerSpeed = 20
-            reasons.append("TPU esnek: düşük hız gerekir.")
+            reasons.append(String(localized: "TPU is flexible and needs low speed."))
         default:
             settings.brimWidth = 8
-            reasons.append("\(filament.material) soğurken kalkar: geniş kenarlık, kapak kapalı.")
+            reasons.append(String(localized: "\(filament.material) lifts while cooling: wide brim, lid closed."))
         }
     }
 }

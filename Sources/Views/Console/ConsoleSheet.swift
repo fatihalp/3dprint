@@ -1,11 +1,17 @@
 import SwiftUI
 
-private enum ConsoleTab: String, CaseIterable, Identifiable {
-    case commands = "Komutlar"
-    case traffic = "Trafik"
-    case status = "Son durum"
+private enum ConsoleTab: CaseIterable, Identifiable {
+    case commands, traffic, status
 
-    var id: String { rawValue }
+    var id: Self { self }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .commands: return "Commands"
+        case .traffic: return "Traffic"
+        case .status: return "Last status"
+        }
+    }
 }
 
 extension CommandRecord {
@@ -26,16 +32,16 @@ struct ConsoleSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            SheetHeader(title: "Konsol") {
-                Button("Kapat") { dismiss() }.keyboardShortcut(.cancelAction)
+            SheetHeader(title: String(localized: "Console")) {
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
 
             if let rejection = printer.registration.rejectionMessage {
-                Banner(tone: .critical, systemImage: "exclamationmark.triangle.fill", title: "Yazıcı komut kabul etmiyor", message: rejection)
+                Banner(tone: .critical, systemImage: "exclamationmark.triangle.fill", title: String(localized: "The printer rejects commands"), message: rejection)
             }
 
-            Picker("Bölüm", selection: $tab) {
-                ForEach(ConsoleTab.allCases) { Text($0.rawValue).tag($0) }
+            Picker("Section", selection: $tab) {
+                ForEach(ConsoleTab.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -64,18 +70,19 @@ private struct CommandsPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             HStack {
-                Text("\(console.records.count) komut").font(.caption).foregroundStyle(.secondary)
+                Text("\(console.records.count) commands").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Kopyala") { Pasteboard.copy(report) }.controlSize(.small)
-                Button("Temizle") { console.clearRecords() }.controlSize(.small)
+                Button("Copy") { Pasteboard.copy(report) }.controlSize(.small)
+                Button("Clear") { console.clearRecords() }.controlSize(.small)
             }
 
             if console.records.isEmpty {
                 ContentUnavailableView(
-                    "Henüz komut yok",
+                    "No commands yet",
                     systemImage: "terminal",
-                    description: Text("Gönderilen her komut yazıcının yanıtıyla burada görünür.")
+                    description: Text("Every command appears here with the printer's answer.")
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(spacing: Spacing.xs) {
@@ -95,11 +102,11 @@ private struct CommandsPane: View {
 
     private var rawTester: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            Text("Ham komut").font(.callout).foregroundStyle(.secondary)
+            Text("Raw command").font(.callout).foregroundStyle(.secondary)
             HStack(spacing: Spacing.xs) {
-                TextField("Yöntem", text: $customMethod).frame(width: 90)
-                TextField(#"{"power": 0}"#, text: $customParams)
-                Button("Gönder", action: sendCustomCommand)
+                TextField("Method", text: $customMethod).frame(width: 90)
+                TextField(String(#"{"power": 0}"#), text: $customParams)
+                Button("Send", action: sendCustomCommand)
                     .buttonStyle(.borderedProminent)
                     .disabled(!printer.isConnected)
             }
@@ -121,23 +128,23 @@ private struct CommandsPane: View {
     private func sendCustomCommand() {
         customError = nil
         guard let method = Int(customMethod.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            customError = "Yöntem bir sayı olmalı, örneğin 1029."
+            customError = String(localized: "The method must be a number, for example 1029.")
             return
         }
-        guard method != RPCMethod.autoLevel.rawValue else {
-            customError = "Tabla ölçümü bu uygulamada kapalıdır."
+        guard !RPCMethod.canStartLeveling(method) else {
+            customError = String(localized: "This command can start bed leveling, which is off in this app.")
             return
         }
         let raw = customParams.trimmingCharacters(in: .whitespacesAndNewlines)
         var params: JSONObject = [:]
         if !raw.isEmpty {
             guard let object = JSON.object(from: raw) else {
-                customError = #"Değerler geçerli JSON olmalı, örneğin {"power": 0}."#
+                customError = String(localized: #"Parameters must be valid JSON, for example {"power": 0}."#)
                 return
             }
             params = object
         }
-        printer.perform(PrinterCommand(method: method, label: "Ham komut \(method)", params: params, followUps: []))
+        printer.perform(PrinterCommand(method: method, label: String(localized: "Raw command \(String(method))"), params: params, followUps: []))
     }
 }
 
@@ -162,20 +169,20 @@ private struct CommandRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(isExpanded ? "Ayrıntıyı kapat" : "Ayrıntıyı aç")
+            .accessibilityHint(isExpanded ? "Hide details" : "Show details")
 
             if case .failed(_, let message, _) = record.outcome {
-                Text("Neden: \(message)").font(.caption).foregroundStyle(Tone.critical.color)
+                Text("Reason: \(message)").font(.caption).foregroundStyle(Tone.critical.color)
             }
             if isExpanded {
-                payload("Gönderilen", record.requestJSON)
-                payload("Yanıt", record.responseJSON ?? "Yazıcı yanıt vermedi.", isMissing: record.responseJSON == nil)
+                payload("Sent", record.requestJSON)
+                payload("Response", record.responseJSON ?? String(localized: "The printer did not answer."), isMissing: record.responseJSON == nil)
             }
         }
         .card(padding: Spacing.sm)
     }
 
-    private func payload(_ title: String, _ text: String, isMissing: Bool = false) -> some View {
+    private func payload(_ title: LocalizedStringKey, _ text: String, isMissing: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
             Text(title).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
             CodeBlock(text: text, tint: isMissing ? Tone.warning.color : .primary.opacity(0.85))
@@ -195,13 +202,13 @@ private struct TrafficPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
-                Toggle("Durum yayınlarını gizle", isOn: $hidesStatusUpdates).toggleStyle(.checkbox).font(.caption)
+                Toggle("Hide status broadcasts", isOn: $hidesStatusUpdates).toggleStyle(.checkbox).font(.caption)
                 Spacer()
-                Button("Kopyala") {
+                Button("Copy") {
                     Pasteboard.copy(entries.map { "[\(Format.clockWithMilliseconds($0.timestamp))] \($0.direction.rawValue) \($0.topic)\n\($0.payload)" }.joined(separator: "\n\n"))
                 }
                 .controlSize(.small)
-                Button("Temizle") { console.clearTraffic() }.controlSize(.small)
+                Button("Clear") { console.clearTraffic() }.controlSize(.small)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Spacing.xs) {
@@ -237,15 +244,15 @@ private struct StatusPayloadPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
-                Text("Yazıcının son durum yayını").font(.caption).foregroundStyle(.secondary)
+                Text("Last status broadcast of the printer").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Yenile") { printer.perform(.refreshStatus) }
+                Button("Refresh") { printer.perform(.refreshStatus) }
                     .controlSize(.small)
                     .disabled(!printer.isConnected)
-                CopyButton(title: "Kopyala", text: prettyPayload).controlSize(.small).disabled(prettyPayload.isEmpty)
+                CopyButton(title: "Copy", text: prettyPayload).controlSize(.small).disabled(prettyPayload.isEmpty)
             }
             ScrollView {
-                CodeBlock(text: prettyPayload.isEmpty ? "Henüz durum gelmedi." : prettyPayload)
+                CodeBlock(text: prettyPayload.isEmpty ? String(localized: "No status yet.") : prettyPayload)
             }
         }
     }
