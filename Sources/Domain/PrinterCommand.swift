@@ -24,7 +24,6 @@ enum RPCMethod: Int {
     case deleteFile = 1047
     case storageInfo = 1048
     case startVideoStream = 1054
-    case uploadFile = 1300
     case loadFilament = 2001
     case unloadFilament = 2002
     case editFilament = 2003
@@ -65,7 +64,6 @@ enum SpeedMode: Int, CaseIterable, Identifiable {
 }
 
 enum Calibration: String, CaseIterable, Identifiable {
-    case autoLevel = "auto_level"
     case vibration
     case pid
     case selfCheck = "self_check"
@@ -74,7 +72,6 @@ enum Calibration: String, CaseIterable, Identifiable {
 
     var method: RPCMethod {
         switch self {
-        case .autoLevel: return .autoLevel
         case .vibration: return .vibrationCalibration
         case .pid: return .pidCalibration
         case .selfCheck: return .selfCheck
@@ -83,10 +80,9 @@ enum Calibration: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .autoLevel: return "Auto Level"
-        case .vibration: return "Vibration"
-        case .pid: return "PID Tuning"
-        case .selfCheck: return "Self Check"
+        case .vibration: return "Titreşim"
+        case .pid: return "Isıtıcı"
+        case .selfCheck: return "Denetim"
         }
     }
 }
@@ -97,7 +93,6 @@ enum Axis: String, CaseIterable {
 
 struct PrintOptions: Equatable {
     var slot = 0
-    var autoBedLeveling = false
 }
 
 struct FilamentProfile: Equatable {
@@ -128,6 +123,12 @@ struct PrinterCommand: @unchecked Sendable {
     let params: JSONObject
     let followUps: [PrinterCommand]
 
+    /// The printer answers job commands only after acting on them; stopping took about ten seconds when measured.
+    var timeout: TimeInterval {
+        let slow: [RPCMethod] = [.startPrint, .pausePrint, .stopPrint, .resumePrint]
+        return slow.contains { $0.rawValue == method } ? 20 : 5
+    }
+
     init(method: Int, label: String, params: JSONObject = [:], followUps: [PrinterCommand] = [.refreshStatus]) {
         self.method = method
         self.label = label
@@ -141,55 +142,52 @@ struct PrinterCommand: @unchecked Sendable {
 }
 
 extension PrinterCommand {
-    static let refreshStatus = PrinterCommand(.status, label: "Refresh Status", followUps: [])
-    static let refreshCanvas = PrinterCommand(.canvasStatus, label: "Refresh CANVAS", followUps: [])
-    static let requestAttributes = PrinterCommand(.attributes, label: "Read Attributes", followUps: [])
-    static let requestStorage = PrinterCommand(.storageInfo, label: "Read Storage", followUps: [])
-    static let pause = PrinterCommand(.pausePrint, label: "Pause Print")
-    static let resume = PrinterCommand(.resumePrint, label: "Resume Print")
-    static let stop = PrinterCommand(.stopPrint, label: "Stop Print")
-    static let emergencyStop = PrinterCommand(.emergencyStop, label: "Emergency Stop")
+    static let refreshStatus = PrinterCommand(.status, label: "Durum okuma", followUps: [])
+    static let refreshCanvas = PrinterCommand(.canvasStatus, label: "Yuvaları okuma", followUps: [])
+    static let requestAttributes = PrinterCommand(.attributes, label: "Yazıcı bilgisi", followUps: [])
+    static let requestStorage = PrinterCommand(.storageInfo, label: "Boş alan", followUps: [])
+    static let pause = PrinterCommand(.pausePrint, label: "Duraklatma")
+    static let resume = PrinterCommand(.resumePrint, label: "Sürdürme")
+    static let stop = PrinterCommand(.stopPrint, label: "Durdurma")
+    static let emergencyStop = PrinterCommand(.emergencyStop, label: "Acil durdurma")
 
-    static func listFiles(limit: Int = 50) -> PrinterCommand {
-        PrinterCommand(.listFiles, label: "List Files", params: ["storage_media": "local", "offset": 0, "limit": limit], followUps: [])
+    static func listFiles(limit: Int = 100) -> PrinterCommand {
+        PrinterCommand(.listFiles, label: "Dosya listesi", params: ["storage_media": "local", "offset": 0, "limit": limit], followUps: [])
     }
 
     static func fileThumbnail(_ filename: String) -> PrinterCommand {
-        PrinterCommand(.fileThumbnail, label: "Read Thumbnail", params: ["storage_media": "local", "file_name": filename], followUps: [])
+        PrinterCommand(.fileThumbnail, label: "Küçük resim", params: ["storage_media": "local", "file_name": filename], followUps: [])
     }
 
     static func deleteFile(_ filename: String) -> PrinterCommand {
-        PrinterCommand(.deleteFile, label: "Delete \(filename)", params: ["storage_media": "local", "file_path": [filename]])
+        PrinterCommand(.deleteFile, label: "Silme: \(filename)", params: ["storage_media": "local", "file_path": [filename]])
     }
 
+    /// Same fields as ElegooSlicer sends. `printer_check` is heated bed leveling and stays off; layout "A" is the textured side.
     static func startFile(_ filename: String, options: PrintOptions) -> PrinterCommand {
-        PrinterCommand(.startPrint, label: "Start \(filename)", params: [
-            "file_name": filename,
+        PrinterCommand(.startPrint, label: "Başlatma: \(filename)", params: [
             "filename": filename,
             "storage_media": "local",
             "config": [
-                "auto_bed_leveling": options.autoBedLeveling,
-                "bed_level_force": false,
                 "delay_video": false,
+                "printer_check": false,
+                "print_layout": "A",
+                "bedlevel_force": false,
                 "slot_map": [["canvas_id": 0, "t": 0, "tray_id": clampedSlot(options.slot)]]
             ] as JSONObject
         ])
     }
 
-    static func uploadFile(name: String, url: String, md5: String) -> PrinterCommand {
-        PrinterCommand(.uploadFile, label: "Upload \(name)", params: ["fileName": name, "fileUrl": url, "md5": md5], followUps: [])
-    }
-
     static func home(axes: String) -> PrinterCommand {
         let normalized = axes.lowercased()
-        return PrinterCommand(.homeAxes, label: "Home \(normalized.uppercased())", params: ["homed_axes": normalized])
+        return PrinterCommand(.homeAxes, label: "Sıfır noktası: \(normalized.uppercased())", params: ["homed_axes": normalized])
     }
 
     static func move(_ axis: Axis, by distance: Double) -> PrinterCommand {
         let sign = distance >= 0 ? "+" : ""
         return PrinterCommand(
             .moveAxis,
-            label: "Move \(axis.rawValue.uppercased()) \(sign)\(Int(distance))mm",
+            label: "Hareket: \(axis.rawValue.uppercased()) \(sign)\(Int(distance)) mm",
             params: ["axes": axis.rawValue, "distance": distance]
         )
     }
@@ -199,11 +197,11 @@ extension PrinterCommand {
     }
 
     static func setSpeed(_ mode: SpeedMode) -> PrinterCommand {
-        PrinterCommand(.setSpeedMode, label: "Speed: \(mode.label)", params: ["mode": mode.rawValue])
+        PrinterCommand(.setSpeedMode, label: "Hız: \(mode.turkishLabel)", params: ["mode": mode.rawValue])
     }
 
     static func setLight(on: Bool) -> PrinterCommand {
-        PrinterCommand(.setLight, label: "Overhead Light \(on ? "ON" : "OFF")", params: ["power": on ? 1 : 0])
+        PrinterCommand(.setLight, label: "Işık: \(on ? "açık" : "kapalı")", params: ["power": on ? 1 : 0])
     }
 
     static func setTemperatures(nozzle: Int? = nil, bed: Int? = nil) -> PrinterCommand {
@@ -219,7 +217,7 @@ extension PrinterCommand {
             params["heater_bed"] = clamped
             parts.append("\(clamped)°")
         }
-        return PrinterCommand(.setTemperatures, label: "Temp " + parts.joined(separator: " / ") + "C", params: params)
+        return PrinterCommand(.setTemperatures, label: "Sıcaklık: " + parts.joined(separator: " / "), params: params)
     }
 
     static func setFans(model: Int? = nil, aux: Int? = nil, case caseFan: Int? = nil) -> PrinterCommand {
@@ -227,31 +225,31 @@ extension PrinterCommand {
         if let model { params["fan"] = fanPWM(percent: model) }
         if let aux { params["aux_fan"] = fanPWM(percent: aux) }
         if let caseFan { params["box_fan"] = fanPWM(percent: caseFan) }
-        return PrinterCommand(.setFans, label: "Set Fans", params: params)
+        return PrinterCommand(.setFans, label: "Fanlar", params: params)
     }
 
     static func webcam(enabled: Bool) -> [PrinterCommand] {
-        var commands = [PrinterCommand(.setWebcam, label: enabled ? "Enable Webcam" : "Disable Webcam", params: ["enable": enabled], followUps: [])]
+        var commands = [PrinterCommand(.setWebcam, label: enabled ? "Kamerayı açma" : "Kamerayı kapatma", params: ["enable": enabled], followUps: [])]
         if enabled {
-            commands.append(PrinterCommand(.startVideoStream, label: "Start Video Stream", params: ["Enable": 1], followUps: []))
+            commands.append(PrinterCommand(.startVideoStream, label: "Görüntüyü başlatma", params: ["Enable": 1], followUps: []))
         }
         return commands
     }
 
     static func loadFilament(slot: Int) -> PrinterCommand {
         let slot = clampedSlot(slot)
-        return PrinterCommand(.loadFilament, label: "Load Slot A\(slot + 1)", params: ["canvas_id": 0, "tray_id": slot], followUps: canvasFollowUps)
+        return PrinterCommand(.loadFilament, label: "Yükleme: A\(slot + 1)", params: ["canvas_id": 0, "tray_id": slot], followUps: canvasFollowUps)
     }
 
     static func unloadFilament(slot: Int) -> PrinterCommand {
         let slot = clampedSlot(slot)
-        return PrinterCommand(.unloadFilament, label: "Unload Slot A\(slot + 1)", params: ["canvas_id": 0, "tray_id": slot], followUps: canvasFollowUps)
+        return PrinterCommand(.unloadFilament, label: "Çıkarma: A\(slot + 1)", params: ["canvas_id": 0, "tray_id": slot], followUps: canvasFollowUps)
     }
 
     static func editFilament(slot: Int, profile: FilamentProfile) -> PrinterCommand {
         let slot = clampedSlot(slot)
         let type = profile.type.isEmpty ? FilamentProfile.defaultType : profile.type
-        return PrinterCommand(.editFilament, label: "Edit Slot A\(slot + 1)", params: [
+        return PrinterCommand(.editFilament, label: "Makara bilgisi: A\(slot + 1)", params: [
             "canvas_id": 0,
             "tray_id": slot,
             "brand": profile.brand.isEmpty ? FilamentProfile.defaultBrand : profile.brand,
@@ -265,7 +263,7 @@ extension PrinterCommand {
     }
 
     static func setAutoRefill(_ enabled: Bool) -> PrinterCommand {
-        PrinterCommand(.setAutoRefill, label: "Auto-Refill \(enabled ? "ON" : "OFF")", params: ["auto_refill": enabled], followUps: canvasFollowUps)
+        PrinterCommand(.setAutoRefill, label: "Yedek makara: \(enabled ? "açık" : "kapalı")", params: ["auto_refill": enabled], followUps: canvasFollowUps)
     }
 
     private static let canvasFollowUps: [PrinterCommand] = [.refreshStatus, .refreshCanvas]

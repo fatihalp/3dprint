@@ -19,12 +19,12 @@ private final class ProcessHandle: @unchecked Sendable {
 }
 
 enum ProcessRunner {
-    static func run(_ executable: String, arguments: [String], input: Data? = nil) async throws -> Data {
+    static func run(_ executable: String, arguments: [String], input: Data? = nil, directory: URL? = nil, allowsEmptyOutput: Bool = false) async throws -> Data {
         let handle = ProcessHandle()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    continuation.resume(with: Result { try execute(handle.process, executable: executable, arguments: arguments, input: input) })
+                    continuation.resume(with: Result { try execute(handle.process, executable: executable, arguments: arguments, input: input, directory: directory, allowsEmptyOutput: allowsEmptyOutput) })
                 }
             }
         } onCancel: {
@@ -32,9 +32,10 @@ enum ProcessRunner {
         }
     }
 
-    private static func execute(_ process: Process, executable: String, arguments: [String], input: Data?) throws -> Data {
+    private static func execute(_ process: Process, executable: String, arguments: [String], input: Data?, directory: URL?, allowsEmptyOutput: Bool) throws -> Data {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        if let directory { process.currentDirectoryURL = directory }
         let stdin = Pipe()
         let stdout = Pipe()
         let stderr = Pipe()
@@ -51,9 +52,9 @@ enum ProcessRunner {
         let errorText = diagnostics.finish()
         process.waitUntilExit()
 
-        guard process.terminationStatus == 0, !output.isEmpty else {
+        guard process.terminationStatus == 0, allowsEmptyOutput || !output.isEmpty else {
             let name = URL(fileURLWithPath: executable).lastPathComponent
-            throw ProcessFailure(toolName: name, status: process.terminationStatus, diagnostics: errorText)
+            throw ProcessFailure(toolName: name, status: process.terminationStatus, diagnostics: errorText.isEmpty ? String(decoding: output.prefix(500), as: UTF8.self) : errorText)
         }
         return output
     }

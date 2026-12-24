@@ -56,21 +56,21 @@ final class MenuBarController: NSObject {
             symbol = "cube.transparent"
         case .paused:
             symbol = "pause.circle.fill"
-            title = " Paused" + (status.progress.map { " \($0)%" } ?? "")
+            title = " Duraklatıldı" + (status.progress.map { " %\($0)" } ?? "")
         case .printing, .pausing:
             symbol = "cube.fill"
-            let parts = [status.progress.map { "\($0)%" }, status.remainingSeconds.flatMap { $0 > 0 ? Format.duration($0) : nil }].compactMap { $0 }
-            title = " " + (parts.isEmpty ? phase.label : parts.joined(separator: " · "))
+            let parts = [status.progress.map { "%\($0)" }, status.remainingSeconds.flatMap { $0 > 0 ? Format.turkishDuration($0) : nil }].compactMap { $0 }
+            title = " " + (parts.isEmpty ? phase.turkishLabel : parts.joined(separator: " · "))
         case .connecting:
             symbol = "cube"
         default:
             symbol = "cube"
-            title = " " + phase.label
+            title = " " + phase.turkishLabel
         }
 
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "3D Print")
         button.image?.isTemplate = true
         button.title = title
-        button.toolTip = "\(printer.displayName) · \(phase.label)"
+        button.toolTip = "\(printer.displayName) · \(phase.turkishLabel)"
     }
 }

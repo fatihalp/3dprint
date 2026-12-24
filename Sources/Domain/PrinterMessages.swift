@@ -3,40 +3,41 @@ import Foundation
 enum ErrorCodeCatalog {
     private static let descriptions: [Int: String] = [
         0: "Success",
-        109: "Filament runout",
-        1000: "Auth token invalid",
-        1001: "Unknown method",
-        1002: "Cannot open folder",
-        1003: "Invalid parameter",
-        1004: "File write failed",
-        1005: "Token update failed",
-        1006: "Failed to send update to MCU",
-        1007: "Cannot delete file",
-        1008: "Empty response",
-        1009: "Printer busy",
-        1010: "Not currently printing",
-        1011: "File copy failed",
-        1012: "Task not found",
-        1013: "Database operation failed",
-        1014: "Invalid gcode file",
-        1015: "No thumbnail available",
-        1016: "Thumbnail parse failed",
-        1017: "USB drive not detected",
-        1018: "USB drive removed",
-        1019: "Timelapse generation failed",
-        1020: "Timelapse video does not exist",
-        1021: "File not found",
-        1026: "No bed mesh data — run auto-leveling first",
-        9999: "Unknown error"
+        109: "Filament bitti",
+        1000: "Yetki geçersiz",
+        1001: "Bilinmeyen komut",
+        1002: "Klasör açılamadı",
+        1003: "Geçersiz değer",
+        1004: "Dosya yazılamadı",
+        1005: "Yetki yenilenemedi",
+        1006: "Güncelleme karta gönderilemedi",
+        1007: "Dosya silinemedi",
+        1008: "Boş yanıt",
+        1009: "Yazıcı meşgul",
+        1010: "Süren baskı yok",
+        1011: "Dosya kopyalanamadı",
+        1012: "Görev bulunamadı",
+        1013: "Veritabanı hatası",
+        1014: "G-code dosyası geçersiz",
+        1015: "Küçük resim yok",
+        1016: "Küçük resim okunamadı",
+        1017: "USB bellek yok",
+        1018: "USB bellek çıkarıldı",
+        1019: "Video hazırlanamadı",
+        1020: "Video yok",
+        1021: "Dosya bulunamadı",
+        1026: "Tabla ölçümü verisi yok",
+        9999: "Bilinmeyen hata"
     ]
 
     static func describe(_ code: Int) -> String {
-        descriptions[code] ?? "Error \(code)"
+        descriptions[code] ?? "Hata \(code)"
     }
 }
 
 struct RPCResponse: @unchecked Sendable {
     let id: Int?
+    let method: Int?
     let errorCode: Int
     let message: String
     let result: JSONObject?
@@ -44,11 +45,13 @@ struct RPCResponse: @unchecked Sendable {
     let thumbnail: Data?
 
     var isSuccess: Bool { errorCode == 0 }
+    var isFullStatus: Bool { isSuccess && method == RPCMethod.status.rawValue }
 
     init(json: JSONObject) {
         let result = json.object("result")
         let code = result?.int("error_code") ?? json.int("error_code") ?? json.int("code") ?? 0
         id = json.int("id")
+        method = json.int("method")
         errorCode = code
         message = result?.string("message") ?? json.string("message") ?? ErrorCodeCatalog.describe(code)
         self.result = result

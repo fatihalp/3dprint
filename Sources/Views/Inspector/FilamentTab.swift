@@ -2,226 +2,65 @@ import SwiftUI
 
 struct FilamentTab: View {
     @ObservedObject var printer: PrinterViewModel
-    @State private var selectedIndex = 0
+    @State private var chosen: Int?
     @State private var isEditing = false
 
-    private var slot: FilamentSlot? { printer.status.slotsByID[selectedIndex] }
-    private var slotName: String { "Slot \(selectedIndex + 1) (A\(selectedIndex + 1))" }
-
-    private var canLoad: Bool {
-        guard printer.isConnected, !printer.status.isPrinting, let slot else { return false }
-        return !slot.isActive && !slot.isEmpty
-    }
-
-    private var canUnload: Bool {
-        printer.isConnected && !printer.status.isPrinting && slot?.isActive == true
-    }
-
-    private var hint: String {
-        if !printer.isConnected { return "Connect to the printer to manage CANVAS filament slots." }
-        if printer.status.isPrinting { return "Load and unload are unavailable while a print is in progress." }
-        guard let slot else { return "\(slotName) status is unavailable." }
-        if slot.isActive { return "\(slotName) is loaded. Use Unload to retract it." }
-        if slot.isEmpty { return "\(slotName) is empty." }
-        return "\(slotName) is on standby. Choose Load to feed it."
-    }
+    private var active: Int? { printer.status.activeTrayID.flatMap { PrinterLimits.canvasSlots.contains($0) ? $0 : nil } }
+    private var index: Int { chosen ?? active ?? 0 }
+    private var slot: FilamentSlot? { printer.status.slotsByID[index] }
+    private var isLocked: Bool { printer.status.isPrinting }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.md) {
-            SectionHeader("CANVAS · 4-slot filament") {
-                Button { printer.perform([.refreshCanvas, .refreshStatus]) } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Refresh CANVAS status")
-                .accessibilityLabel("Refresh CANVAS status")
-            }
-
-            CanvasDiagram(status: printer.status, isConnected: printer.isConnected, selectedIndex: $selectedIndex)
-
-            slotDetail
-
-            HStack(spacing: Spacing.xs) {
-                Button { printer.perform(.loadFilament(slot: selectedIndex)) } label: {
-                    Text("Load").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(!canLoad)
-
-                Button { printer.perform(.unloadFilament(slot: selectedIndex)) } label: {
-                    Text("Unload").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(!canUnload)
-
-                Button { isEditing = true } label: {
-                    Text("Edit").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .popover(isPresented: $isEditing, arrowEdge: .bottom) {
-                    FilamentEditor(printer: printer, slotIndex: selectedIndex, initial: slot?.editableProfile ?? FilamentProfile(), isPresented: $isEditing)
-                }
-            }
-
-            Text(hint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-
-            Divider()
-
+        VStack(alignment: .leading, spacing: Spacing.lg) {
+            SlotPicker(status: printer.status, selection: index) { chosen = $0 }
+            detail
             ToggleRow(
-                title: "Auto-refill",
-                subtitle: "Switch to an identical backup spool when one runs out",
+                title: "Yedek makaraya geç",
+                subtitle: "Makara bitince aynı filamentin olduğu yuvadan sürdürür.",
                 value: printer.status.autoRefill
             ) { printer.perform(.setAutoRefill($0)) }
+                .card()
         }
     }
 
-    private var slotDetail: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
-            HStack {
-                Text(slotName).font(.callout.weight(.semibold))
-                Spacer()
-                if let slot {
-                    HStack(spacing: Spacing.xs) {
-                        Circle().fill(slot.isEmpty ? Color.gray.opacity(0.4) : Color(hex: slot.colorHex)).frame(width: 10, height: 10)
-                        Text(slot.displayName).font(.caption.weight(.medium))
-                    }
-                }
-            }
-            HStack(spacing: Spacing.xs) {
-                if let slot {
-                    StatusPill(text: slot.state.label, tone: slot.state.tone)
-                    if !slot.brand.isEmpty { Text(slot.brand).font(.caption).foregroundStyle(.secondary) }
-                    if let minimum = slot.minTemperature, let maximum = slot.maxTemperature {
-                        Text("\(minimum)–\(maximum)°C").font(.caption).foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("Status unavailable").font(.caption).foregroundStyle(.secondary)
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("A\(index + 1) · \(slot?.displayName ?? "Bilinmiyor")").font(.title3.weight(.semibold))
+                    Text(description).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card(padding: Spacing.sm)
-    }
-}
-
-private struct CanvasDiagram: View {
-    private static let columns: [[Int]] = [[0, 1], [3, 2]]
-
-    let status: PrinterStatus
-    let isConnected: Bool
-    @Binding var selectedIndex: Int
-
-    private var loadedColor: Color {
-        guard isConnected, let active = status.activeTrayID, let slot = status.slotsByID[active], !slot.isEmpty else {
-            return Color.secondary.opacity(0.35)
-        }
-        return Color(hex: slot.colorHex)
-    }
-
-    var body: some View {
-        VStack(spacing: Spacing.sm) {
-            feedPath
-            HStack(alignment: .top, spacing: Spacing.lg) {
-                ForEach(Self.columns.indices, id: \.self) { column in
-                    VStack(spacing: Spacing.md) {
-                        ForEach(Self.columns[column], id: \.self) { index in
-                            SpoolButton(
-                                index: index,
-                                slot: isConnected ? status.slotsByID[index] : nil,
-                                isSelected: selectedIndex == index
-                            ) { selectedIndex = index }
-                        }
+                Button("Düzenle") { isEditing = true }
+                    .buttonStyle(.bordered)
+                    .popover(isPresented: $isEditing, arrowEdge: .bottom) {
+                        FilamentEditor(printer: printer, slotIndex: index, initial: slot?.editableProfile ?? FilamentProfile(), isPresented: $isEditing)
                     }
-                    .frame(maxWidth: .infinity)
-                }
             }
+            if slot?.isActive == true {
+                Button { printer.perform(.unloadFilament(slot: index)) } label: { Text("Filamenti çıkar").frame(maxWidth: .infinity) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .disabled(isLocked)
+            } else {
+                Button { printer.perform(.loadFilament(slot: index)) } label: { Text("Filamenti yükle").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(isLocked || slot?.isEmpty != false)
+            }
+            if isLocked { Text("Baskı sürerken filament değiştirilemez.").font(.caption).foregroundStyle(.secondary) }
         }
-        .padding(Spacing.md)
-        .frame(maxWidth: .infinity)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: Radius.md))
-        .overlay(RoundedRectangle(cornerRadius: Radius.md).strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
+        .card()
     }
 
-    private var feedPath: some View {
-        HStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 5)
-                .fill(Color.primary.opacity(0.14))
-                .overlay(Text("CANVAS").font(.system(size: 8, weight: .bold)).tracking(0.6).foregroundStyle(.secondary))
-                .frame(width: 72, height: 20)
-            Rectangle().fill(loadedColor).frame(height: 3)
-            VStack(spacing: 2) {
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(Color.primary.opacity(0.14))
-                    .overlay(Circle().fill(loadedColor).frame(width: 11, height: 11))
-                    .frame(width: 28, height: 32)
-                Text(status.activeTrayID.map { $0 >= 0 ? "A\($0 + 1)" : Format.unavailable } ?? Format.unavailable)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
+    private var description: String {
+        guard let slot else { return "Yuvanın durumu alınamadı" }
+        var parts = [slot.state.label]
+        if !slot.isEmpty {
+            if !slot.brand.isEmpty { parts.append(slot.brand) }
+            if let minimum = slot.minTemperature, let maximum = slot.maxTemperature { parts.append("\(minimum)–\(maximum) °C") }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Filament path")
-        .accessibilityValue(status.activeTrayID.map { $0 >= 0 ? "Slot A\($0 + 1) loaded" : "No slot loaded" } ?? "Unavailable")
-    }
-}
-
-private struct SpoolButton: View {
-    let index: Int
-    let slot: FilamentSlot?
-    let isSelected: Bool
-    let action: () -> Void
-
-    private var isEmpty: Bool { slot?.isEmpty ?? true }
-    private var spoolColor: Color { isEmpty ? Color.gray.opacity(0.32) : Color(hex: slot?.colorHex ?? "") }
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: Spacing.xxs) {
-                ZStack {
-                    Circle()
-                        .fill(isEmpty ? Color.primary.opacity(0.05) : spoolColor)
-                        .overlay(
-                            Circle().strokeBorder(
-                                isSelected ? Color.accentColor : Color.secondary.opacity(0.35),
-                                style: StrokeStyle(lineWidth: isSelected ? 3 : 1.2, dash: isEmpty && !isSelected ? [4, 3] : [])
-                            )
-                        )
-                    Circle()
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.88))
-                        .frame(width: 22, height: 22)
-                    Text(slot?.shortLabel ?? Format.unavailable)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(isEmpty ? Color.secondary : Color.white)
-                        .shadow(color: isEmpty ? .clear : .black.opacity(0.7), radius: 1.5, y: 1)
-                        .offset(y: 21)
-                    if slot?.isActive == true {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 10, height: 10)
-                            .overlay(Circle().strokeBorder(Color.black.opacity(0.6), lineWidth: 1))
-                            .offset(x: 23, y: -23)
-                    }
-                }
-                .frame(width: 66, height: 66)
-
-                HStack(spacing: Spacing.xs) {
-                    Text("\(index + 1)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isSelected ? Color.white : Color.secondary)
-                        .frame(width: 20, height: 20)
-                        .background(isSelected ? Color.accentColor : Color.primary.opacity(0.10), in: Circle())
-                    StatusPill(text: slot?.state.label ?? Format.unavailable, tone: slot?.state.tone ?? .neutral)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Slot A\(index + 1), \(slot?.displayName ?? "unavailable")")
-        .accessibilityValue(slot?.state.label ?? "")
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -246,55 +85,24 @@ private struct FilamentEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            Text("Edit slot \(slotIndex + 1) (A\(slotIndex + 1))").font(.headline)
-
-            LabeledField("Material") {
-                Picker("Material", selection: $profile.type) {
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            Text("A\(slotIndex + 1) makarası").font(.headline)
+            Form {
+                Picker("Malzeme", selection: $profile.type) {
                     ForEach(Self.materials, id: \.type) { Text($0.type).tag($0.type) }
                 }
-                .labelsHidden()
                 .onChange(of: profile.type) { previous, type in applyPreset(type, previous: previous) }
+                TextField("Marka", text: $profile.brand)
+                TextField("Ad", text: $profile.name)
+                TextField("Renk", text: $profile.colorHex)
+                LabeledContent("") { swatches }
+                Stepper("En az \(profile.minTemperature) °C", value: $profile.minTemperature, in: Self.temperatureRange, step: 5).monospacedDigit()
+                Stepper("En çok \(profile.maxTemperature) °C", value: $profile.maxTemperature, in: Self.temperatureRange, step: 5).monospacedDigit()
             }
-
-            HStack(spacing: Spacing.sm) {
-                LabeledField("Brand") { TextField("ELEGOO", text: $profile.brand).textFieldStyle(.roundedBorder) }
-                LabeledField("Name") { TextField("PLA", text: $profile.name).textFieldStyle(.roundedBorder) }
-            }
-
-            LabeledField("Color") {
-                HStack(spacing: Spacing.xs) {
-                    ForEach(Self.swatches, id: \.self) { hex in
-                        let isChosen = profile.colorHex.caseInsensitiveCompare(hex) == .orderedSame
-                        Button { profile.colorHex = hex } label: {
-                            Circle()
-                                .fill(Color(hex: hex))
-                                .frame(width: 20, height: 20)
-                                .overlay(Circle().strokeBorder(isChosen ? Color.accentColor : Color.white.opacity(0.3), lineWidth: isChosen ? 2.5 : 1))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Color \(hex)")
-                        .accessibilityAddTraits(isChosen ? .isSelected : [])
-                    }
-                }
-                TextField("#16803C", text: $profile.colorHex)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.callout, design: .monospaced))
-            }
-
-            HStack(spacing: Spacing.sm) {
-                LabeledField("Min temp") {
-                    Stepper("\(profile.minTemperature)°C", value: $profile.minTemperature, in: Self.temperatureRange, step: 5).monospacedDigit()
-                }
-                LabeledField("Max temp") {
-                    Stepper("\(profile.maxTemperature)°C", value: $profile.maxTemperature, in: Self.temperatureRange, step: 5).monospacedDigit()
-                }
-            }
-
             HStack {
-                Button("Cancel") { isPresented = false }
+                Button("Vazgeç") { isPresented = false }
                 Spacer()
-                Button("Save to Printer") {
+                Button("Kaydet") {
                     printer.perform(.editFilament(slot: slotIndex, profile: profile))
                     isPresented = false
                 }
@@ -303,7 +111,24 @@ private struct FilamentEditor: View {
             }
         }
         .padding(Spacing.md)
-        .frame(width: 320)
+        .frame(width: 340)
+    }
+
+    private var swatches: some View {
+        HStack(spacing: Spacing.xxs + 2) {
+            ForEach(Self.swatches, id: \.self) { hex in
+                let isChosen = profile.colorHex.caseInsensitiveCompare(hex) == .orderedSame
+                Button { profile.colorHex = hex } label: {
+                    Circle()
+                        .fill(Color(hex: hex))
+                        .strokeBorder(isChosen ? Color.accentColor : Color.white.opacity(0.22), lineWidth: isChosen ? 2.5 : 1)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Renk \(hex)")
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+        }
     }
 
     private func applyPreset(_ type: String, previous: String) {

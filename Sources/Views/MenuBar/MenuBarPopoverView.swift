@@ -7,87 +7,44 @@ struct MenuBarPopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            header
-            Divider()
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    Text(printer.displayName).font(.title3.weight(.semibold))
+                    StatusPill(text: printer.phase.turkishLabel, tone: printer.phase.tone)
+                }
+                Spacer()
+                IconButton(systemImage: "macwindow", label: "Uygulamayı aç", action: openMainWindow)
+                IconButton(systemImage: "power", label: "3D Print'ten çık") { NSApp.terminate(nil) }
+            }
             if printer.isConnected {
                 content.skeleton(printer.isAwaitingTelemetry)
             } else {
-                Banner(
-                    tone: .warning,
-                    systemImage: "wifi.slash",
-                    title: "Printer offline",
-                    message: printer.isSearching ? "Searching the network for the printer…" : "Open the app to connect over LAN."
-                )
+                Text(printer.isSearching ? "Yazıcı ağda aranıyor…" : "Bağlanmak için uygulamayı açın.").font(.callout).foregroundStyle(.secondary)
             }
-            Divider()
-            HStack {
-                Button("Console") {
-                    openMainWindow()
-                    printer.sheet = .console
-                }
-                Spacer()
-                Button("Quit 3D Print") { NSApp.terminate(nil) }
-            }
-            .buttonStyle(.plain)
-            .font(.caption)
-            .foregroundStyle(.secondary)
         }
         .padding(Spacing.md)
-        .frame(width: 340)
-    }
-
-    private var header: some View {
-        HStack(spacing: Spacing.sm) {
-            JobThumbnail(image: printer.jobThumbnail, isLoading: false, size: 44)
-            VStack(alignment: .leading, spacing: Spacing.xxs) {
-                Text(printer.displayName).font(.headline)
-                StatusPill(text: printer.phase.label, tone: printer.phase.tone)
-            }
-            Spacer()
-            Button("Open app", action: openMainWindow).buttonStyle(.bordered).controlSize(.small)
-        }
+        .frame(width: 320)
     }
 
     @ViewBuilder
     private var content: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             if printer.hasActiveJob {
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    Text(printer.status.filename ?? "Active print")
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    JobProgressBlock(
-                        status: printer.status,
-                        isPaused: printer.phase.isPaused,
-                        percentFont: .system(size: 32, weight: .semibold, design: .rounded)
-                    )
-                    HStack {
-                        Text("Layer \(Format.layers(current: printer.status.currentLayer, total: printer.status.totalLayer))")
-                        Spacer()
-                        Text("Speed \(printer.status.speedLabel ?? Format.unavailable)")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                }
-                PrintControls(printer: printer, controlSize: .regular)
-            } else {
                 HStack(spacing: Spacing.sm) {
-                    Image(systemName: printer.phase == .idle ? "checkmark.circle.fill" : "gearshape.2.fill")
-                        .font(.title2)
-                        .foregroundStyle(printer.phase == .idle ? Color.green : Color.accentColor)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(printer.phase == .idle ? "Ready to print" : printer.phase.label).font(.callout.weight(.semibold))
-                        Text("No active print job").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
+                    JobThumbnail(image: printer.jobThumbnail, isLoading: false, size: 40)
+                    Text(printer.status.filename ?? "Süren baskı").font(.callout.weight(.medium)).lineLimit(2).truncationMode(.middle)
                 }
-                .card(padding: Spacing.sm)
+                JobProgressBlock(status: printer.status, isPaused: printer.phase.isPaused, percentFont: .system(size: 36, weight: .light, design: .rounded))
+                if let reason = printer.status.pauseReason {
+                    Label(reason, systemImage: "pause.circle.fill")
+                        .font(.callout)
+                        .foregroundStyle(Tone.warning.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                PrintControls(printer: printer)
             }
-
             TemperatureStrip(status: printer.status).card(padding: Spacing.sm)
-            LightToggleRow(printer: printer)
+            LightToggleRow(printer: printer).card(padding: Spacing.sm)
         }
     }
 }

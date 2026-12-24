@@ -34,21 +34,27 @@ final class PrinterViewModel: ObservableObject {
     private(set) var lastStatusAt: Date?
     var onConnected: (() -> Void)?
 
-    private let client = CC2Client()
+    let client: CC2Client
     private var activeSettings: PrinterSettings?
     private var searchTask: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
     private var thumbnailRequestedFor: String?
 
-    init() {
+    init(client: CC2Client) {
+        self.client = client
         settings = PrinterSettingsStore.load()
-        client.onEvent = { [weak self] event in
+        client.observe { [weak self] event in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.handle(event) } }
         }
     }
 
     var isConnected: Bool { link == .connected }
     var hasActiveJob: Bool { isConnected && status.hasActiveJob }
+    /// Why no job can start now; nil when one can.
+    var startBlocker: String? {
+        guard isConnected else { return "Yazıcı bağlı değil." }
+        return registration.rejectionMessage ?? status.startBlocker
+    }
     var displayName: String { status.printerName ?? Self.fallbackName }
 
     var phase: PrinterPhase {
@@ -60,7 +66,7 @@ final class PrinterViewModel: ObservableObject {
     }
 
     var isAwaitingTelemetry: Bool {
-        link == .connecting || (link == .connected && !status.hasTelemetry)
+        link == .connecting || (link == .connected && !status.hasSnapshot && registration.rejectionMessage == nil)
     }
 
     func start() {
@@ -87,7 +93,7 @@ final class PrinterViewModel: ObservableObject {
         activeSettings = target
         PrinterSettingsStore.save(target)
         link = .connecting
-        linkMessage = "Connecting to \(target.ip)…"
+        linkMessage = "\(target.ip) adresine bağlanılıyor…"
         client.connect(target)
     }
 
@@ -95,7 +101,7 @@ final class PrinterViewModel: ObservableObject {
     private func recover(_ target: PrinterSettings, reason: String, isRejection: Bool) {
         cancelSearch()
         isSearching = true
-        linkMessage = "\(reason) Searching the network for the printer…"
+        linkMessage = "\(reason) Yazıcı ağda aranıyor…"
         searchTask = Task { [weak self] in
             while !Task.isCancelled {
                 let ip = await PrinterDiscovery.locate(serialNumber: target.serialNumber)
@@ -136,7 +142,12 @@ final class PrinterViewModel: ObservableObject {
     func disconnect() {
         cancelSearch()
         client.disconnect()
-        resetSession(message: "Disconnected")
+        resetSession(message: "Bağlantı kesildi")
+    }
+
+    func reconnect(with settings: PrinterSettings) {
+        self.settings = settings
+        connect()
     }
 
     func openSlicer() {
@@ -150,7 +161,6 @@ final class PrinterViewModel: ObservableObject {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.complete(command, id: id, response: response) } }
         }
         console.begin(CommandRecord(id: sent.id, method: command.method, label: command.label, requestJSON: sent.json, sentAt: Date()))
-        announce("Sending \(command.label)…")
         return true
     }
 
@@ -160,7 +170,7 @@ final class PrinterViewModel: ObservableObject {
 
     func requireConnection() -> Bool {
         guard isConnected else {
-            announce("Printer is offline. Connect over LAN first.", isError: true)
+            announce("Yazıcı bağlı değil.", isError: true)
             sheet = .connection
             return false
         }
@@ -170,16 +180,15 @@ final class PrinterViewModel: ObservableObject {
     private func complete(_ command: PrinterCommand, id: Int, response: RPCResponse?) {
         guard let response else {
             console.markTimedOut(id)
-            let hint = registration.rejectionMessage == nil ? "" : " (control session rejected — max 2 LAN clients)"
-            announce("\(command.label): no response within 5s\(hint)", isError: true)
+            announce("\(command.label): yazıcı \(Int(command.timeout)) saniyede yanıt vermedi", isError: true)
             return
         }
-        let latency = console.finish(id, with: response)
+        _ = console.finish(id, with: response)
         guard response.isSuccess else {
-            announce("\(command.label) · Error \(response.errorCode): \(response.message)", isError: true)
+            announce("\(command.label): \(response.message) (\(response.errorCode))", isError: true)
             return
         }
-        announce("\(command.label) · OK (\(latency)ms)")
+        announce(command.label)
         command.followUps.forEach { client.send($0) }
     }
 
@@ -188,20 +197,17 @@ final class PrinterViewModel: ObservableObject {
         case .connected:
             link = .connected
             registration = .pending
-            linkMessage = "Connected"
+            linkMessage = "Bağlı"
             if sheet == .connection { sheet = nil }
-            announce("Connected to printer")
             onConnected?()
         case .registration(let result):
             registration = result
             if let message = result.rejectionMessage {
                 announce(message, isError: true)
-            } else if result == .accepted {
-                announce("Control session registered")
             }
         case .disconnected(let reason, let isRejection):
             guard link != .disconnected else { return }
-            let message = reason ?? "Disconnected"
+            let message = reason ?? "Bağlantı kesildi"
             resetSession(message: message)
             if let activeSettings { recover(activeSettings, reason: message, isRejection: isRejection) }
         case .status(let payload, let rawText):
@@ -209,15 +215,16 @@ final class PrinterViewModel: ObservableObject {
             absorb(payload)
         case .response(let response):
             if let data = response.thumbnail, let image = NSImage(data: data) { jobThumbnail = image }
-            if let result = response.result { absorb(result) }
+            if let result = response.result { absorb(result, isSnapshot: response.isFullStatus) }
         case .traffic(let entry):
             console.record(entry)
         }
     }
 
-    private func absorb(_ payload: JSONObject) {
+    private func absorb(_ payload: JSONObject, isSnapshot: Bool = false) {
         var updated = status
-        updated.apply(payload)
+        updated.apply(payload, isSnapshot: isSnapshot)
+        JobMemory.sync(&updated)
         lastStatusAt = Date()
         if updated != status { status = updated }
         requestThumbnailIfNeeded(for: updated.filename)

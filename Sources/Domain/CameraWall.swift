@@ -12,7 +12,13 @@ enum CameraTileSize: String, Codable, CaseIterable {
         }
     }
 
-    var label: String { rawValue.capitalized }
+    var label: String {
+        switch self {
+        case .small: return "Küçük"
+        case .medium: return "Orta"
+        case .large: return "Büyük"
+        }
+    }
 
     var larger: CameraTileSize? {
         switch self {

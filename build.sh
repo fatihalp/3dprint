@@ -2,7 +2,7 @@
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-BUILD_DIR="$DIR/build"
+BUILD_DIR="${BUILD_DIR:-$DIR/build}"
 APP_NAME="3D Print"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
 CONTENTS="$APP_DIR/Contents"
@@ -32,9 +32,9 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key>
     <string>com.visiosoft.3dprint</string>
     <key>CFBundleVersion</key>
-    <string>1.9</string>
+    <string>2.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.9</string>
+    <string>2.0</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleExecutable</key>
@@ -43,6 +43,24 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
     <string>27.0</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>3D model or G-code</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>stl</string>
+                <string>obj</string>
+                <string>3mf</string>
+                <string>gcode</string>
+            </array>
+        </dict>
+    </array>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>

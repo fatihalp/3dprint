@@ -5,6 +5,10 @@ enum MCPTools {
         [
             statusTool(bridge),
             cameraTool(bridge),
+            prepareTool(bridge),
+            previewTool(bridge),
+            checkTool(bridge),
+            appTool(bridge),
             uploadTool(bridge),
             jobTool(bridge),
             controlsTool(bridge),
@@ -12,7 +16,10 @@ enum MCPTools {
             canvasTool(bridge),
             filesTool(bridge),
             calibrationTool(bridge),
-            connectionTool(bridge)
+            connectionTool(bridge),
+            camerasTool(bridge),
+            logTool(bridge),
+            rawTool(bridge)
         ]
     }
 
@@ -21,16 +28,22 @@ enum MCPTools {
     }
 
     private static func printOptions(_ arguments: MCPArguments) throws -> PrintOptions {
-        PrintOptions(slot: try arguments.slot() ?? 0, autoBedLeveling: arguments.bool("auto_bed_leveling") ?? false)
+        PrintOptions(slot: try arguments.slot() ?? 0)
     }
 
     private static func statusTool(_ bridge: PrinterBridge) -> MCPTool {
         MCPTool(
             name: "get_printer_status",
-            description: "Get live status of the Elegoo Centauri Carbon 2 over LAN. Returns null for any metric not received live from the printer.",
-            inputSchema: Schema.object(["refresh": Schema.boolean("Request a fresh status and CANVAS packet before returning (default: true).")])
+            description: "Get live status of the Elegoo Centauri Carbon 2 over LAN. Returns null for any metric not received live from the printer. While status_complete is false, null means not received yet, not idle. recent_alerts lists the last error codes with their time.",
+            inputSchema: Schema.object([
+                "refresh": Schema.boolean("Request a fresh status and CANVAS packet before returning (default: true)."),
+                "include_raw": Schema.boolean("Add the printer's own last full status packet (default: false).")
+            ])
         ) { arguments in
-            .success(JSON.string(await bridge.statusReport(refresh: arguments.bool("refresh") ?? true), pretty: true))
+            .success(JSON.string(await bridge.statusReport(
+                refresh: arguments.bool("refresh") ?? true,
+                includeRaw: arguments.bool("include_raw") ?? false
+            ), pretty: true))
         }
     }
 
@@ -54,20 +67,46 @@ enum MCPTools {
         }
     }
 
+    private static func prepareTool(_ bridge: PrinterBridge) -> MCPTool {
+        MCPTool(
+            name: "prepare_print",
+            description: "Analyse a model, recommend settings for the Centauri Carbon 2, slice it with ElegooSlicer in the background and check the G-code. Nothing is sent to the printer. Call it again with 'settings' to try your own values; they are limited to the returned allowed_settings.",
+            inputSchema: Schema.object([
+                "file_path": Schema.string("Absolute path to an STL, OBJ or 3MF model on this Mac."),
+                "goal": Schema.choices(PrintGoal.self, "draft (fast), normal (default) or strong."),
+                "slot": Schema.integer("CANVAS slot whose material is used: 0=A1 … 3=A4 (default: 0).", range: PrinterLimits.canvasSlots),
+                "turns": turnsSchema,
+                "settings": ["type": "object", "description": "Optional overrides, for example {\"wall_loops\": 4}."],
+                "use_ai": Schema.boolean("Let the app's own AI adjust the settings (default: false). Uses Apple's on-device model, or the user's Claude account, which then receives measurements and settings but no file.")
+            ], required: ["file_path"]),
+            isIndependent: true
+        ) { arguments in
+            outcome(await bridge.preparePrint(
+                path: try arguments.requiredString("file_path"),
+                goal: try arguments.optionalChoice(PrintGoal.self, "goal") ?? .normal,
+                slot: try arguments.slot() ?? 0,
+                turns: try turns(arguments),
+                overrides: arguments.values.object("settings") ?? [:],
+                usesAI: arguments.bool("use_ai") ?? false
+            ))
+        }
+    }
+
     private static func uploadTool(_ bridge: PrinterBridge) -> MCPTool {
         MCPTool(
             name: "upload_and_print_gcode",
-            description: "Upload a local .gcode file to the printer over LAN and optionally start printing on a chosen CANVAS tray.",
+            description: "Upload a local .gcode file to the printer over LAN, check that it arrived and optionally start it on a chosen CANVAS tray. Heated bed leveling always stays off. Starting is refused when the file fails its safety check or its material differs from the tray.",
             inputSchema: Schema.object([
                 "file_path": Schema.string("Absolute path to the .gcode file on this Mac."),
                 "start_immediately": Schema.boolean("Start printing right after uploading (default: true)."),
                 "slot": Schema.integer("CANVAS slot index: 0=A1, 1=A2, 2=A3, 3=A4 (default: 0).", range: PrinterLimits.canvasSlots),
-                "auto_bed_leveling": Schema.boolean("Run auto bed leveling before starting the print (default: false).")
+                "allow_material_mismatch": Schema.boolean("Start even when the tray reports another material (default: false).")
             ], required: ["file_path"])
         ) { arguments in
             outcome(await bridge.uploadAndPrint(
                 path: try arguments.requiredString("file_path"),
                 startImmediately: arguments.bool("start_immediately") ?? true,
+                allowMismatch: arguments.bool("allow_material_mismatch") ?? false,
                 options: try printOptions(arguments)
             ))
         }
@@ -188,12 +227,11 @@ enum MCPTools {
     private static func filesTool(_ bridge: PrinterBridge) -> MCPTool {
         MCPTool(
             name: "manage_printer_files",
-            description: "List local files and storage capacity, start printing an existing local file, or delete a local file.",
+            description: "List local files and storage capacity, show the picture of a file, start printing an existing local file, or delete a local file.",
             inputSchema: Schema.object([
                 "action": Schema.choices(FileAction.self),
-                "filename": Schema.string("File name on printer storage for 'start' or 'delete'."),
-                "slot": Schema.integer("CANVAS slot (0..3) for 'start' (default: 0).", range: PrinterLimits.canvasSlots),
-                "auto_bed_leveling": Schema.boolean("Auto bed leveling for 'start' (default: false).")
+                "filename": Schema.string("File name on printer storage for 'thumbnail', 'start' or 'delete'."),
+                "slot": Schema.integer("CANVAS slot (0..3) for 'start' (default: 0).", range: PrinterLimits.canvasSlots)
             ], required: ["action"])
         ) { arguments in
             switch try arguments.requiredChoice(FileAction.self, "action") {
@@ -201,6 +239,9 @@ enum MCPTools {
                 return outcome(await bridge.listFiles())
             case .start:
                 return outcome(await bridge.startFile(try arguments.requiredString("filename"), options: try printOptions(arguments)))
+            case .thumbnail:
+                let name = try arguments.requiredString("filename")
+                return .image(try await bridge.thumbnail(of: name), caption: name)
             case .delete:
                 return outcome(await bridge.deleteFile(try arguments.requiredString("filename")))
             }
@@ -210,7 +251,7 @@ enum MCPTools {
     private static func calibrationTool(_ bridge: PrinterBridge) -> MCPTool {
         MCPTool(
             name: "run_printer_calibration",
-            description: "Run a built-in calibration routine: auto_level, vibration, pid, or self_check.",
+            description: "Run a built-in calibration routine: vibration, pid, or self_check. Heated bed leveling is not available.",
             inputSchema: Schema.object(["kind": Schema.choices(Calibration.self)], required: ["kind"])
         ) { arguments in
             outcome(await bridge.calibrate(try arguments.requiredChoice(Calibration.self, "kind")))
@@ -220,19 +261,168 @@ enum MCPTools {
     private static func connectionTool(_ bridge: PrinterBridge) -> MCPTool {
         MCPTool(
             name: "configure_printer_connection",
-            description: "Update and save the printer LAN IP, serial number, or LAN access code (shared with the desktop app) and reconnect.",
+            description: "Update and save the printer LAN IP, serial number, or LAN access code (shared with the desktop app) and reconnect, or disconnect to free the printer for another program.",
             inputSchema: Schema.object([
+                "action": Schema.string("connect (default) or disconnect.", choices: ["connect", "disconnect"]),
                 "printer_ip": Schema.string(),
                 "printer_sn": Schema.string(),
                 "access_code": Schema.string()
             ])
         ) { arguments in
+            if arguments.string("action") == "disconnect" { return outcome(await bridge.disconnect()) }
             let report = await bridge.configure(
                 ip: arguments.string("printer_ip"),
                 serialNumber: arguments.string("printer_sn"),
                 accessCode: arguments.string("access_code")
             )
             return .success(JSON.string(report, pretty: true))
+        }
+    }
+
+    private static var turnsSchema: JSONObject { [
+        "type": "array", "items": Schema.choices(Axis.self),
+        "description": "Quarter turns of the model before placing it, for example [\"x\"] or [\"x\", \"z\"]."
+    ] }
+
+    private static func turns(_ arguments: MCPArguments) throws -> [Axis] {
+        guard let value = arguments.values["turns"] else { return [] }
+        guard let names = value as? [String], case let axes = names.compactMap(Axis.init), axes.count == names.count else {
+            throw MCPToolError(message: "turns must be a list of x, y or z.")
+        }
+        return axes
+    }
+
+    private static func previewTool(_ bridge: PrinterBridge) -> MCPTool {
+        MCPTool(
+            name: "render_print_preview",
+            description: "Picture of a model on the bed, or of a sliced .gcode file up to a layer with walls, infill and support in colours. The red corner of the bed must stay free. Nothing is sent to the printer.",
+            inputSchema: Schema.object([
+                "file_path": Schema.string("Absolute path to an STL, OBJ, 3MF or .gcode file."),
+                "layer": Schema.integer("Last visible layer of a .gcode file (default: all)."),
+                "angle": Schema.choices(PreviewAngle.self, "Side to look from (default: front)."),
+                "turns": turnsSchema,
+                "save_path": Schema.string("Absolute file path to also save the JPEG on disk.")
+            ], required: ["file_path"]),
+            isIndependent: true
+        ) { arguments in
+            let picture = try await bridge.renderPreview(
+                path: try arguments.requiredString("file_path"),
+                layer: arguments.int("layer"),
+                turns: try turns(arguments),
+                angle: try arguments.optionalChoice(PreviewAngle.self, "angle") ?? .front,
+                savePath: arguments.string("save_path")
+            )
+            return .image(picture.data, caption: picture.caption)
+        }
+    }
+
+    private static func checkTool(_ bridge: PrinterBridge) -> MCPTool {
+        MCPTool(
+            name: "check_gcode",
+            description: "Read a .gcode file: time, weight, temperatures, plate side, support, bed leveling and problems. With a slot it also compares the material with the spool and tells whether the printer can start.",
+            inputSchema: Schema.object([
+                "file_path": Schema.string("Absolute path to the .gcode file."),
+                "slot": Schema.integer("CANVAS slot to compare with: 0=A1 … 3=A4.", range: PrinterLimits.canvasSlots)
+            ], required: ["file_path"]),
+            isIndependent: true
+        ) { arguments in
+            .success(JSON.string(try await bridge.checkGcode(path: try arguments.requiredString("file_path"), slot: try arguments.slot()), pretty: true))
+        }
+    }
+
+    private static func appTool(_ bridge: PrinterBridge) -> MCPTool {
+        MCPTool(
+            name: "show_in_app",
+            description: "Show a model, a .gcode file, a layer or a tab in the open 3D Print window, so the user can look at it and print it there. Without arguments it reports what the window shows.",
+            inputSchema: Schema.object([
+                "file_path": Schema.string("Absolute path to an STL, OBJ, 3MF or .gcode file."),
+                "layer": Schema.integer("Last visible layer of a sliced file."),
+                "hide": Schema.string("Comma-separated line colours to hide in the sliced preview: \(PathKind.allCases.map(\.colorName).joined(separator: ", ")). An empty text shows all."),
+                "slot": Schema.integer("CANVAS slot to select: 0=A1 … 3=A4.", range: PrinterLimits.canvasSlots),
+                "tab": Schema.string(choices: tabs.keys.sorted())
+            ]),
+            isIndependent: true
+        ) { arguments in
+            let tab = try arguments.string("tab").map { name -> InspectorTab in
+                guard let tab = tabs[name] else { throw MCPToolError(message: "tab must be one of: \(tabs.keys.sorted().joined(separator: ", ")).") }
+                return tab
+            }
+            return .success(try await bridge.showInApp(
+                path: arguments.string("file_path"), layer: arguments.int("layer"),
+                hidden: arguments.string("hide").map { names in Set(PathKind.allCases.filter { names.contains($0.colorName) }) },
+                slot: try arguments.slot(), tab: tab
+            ))
+        }
+    }
+
+    private static let tabs: [String: InspectorTab] = ["status": .status, "print": .print, "filament": .filament, "controls": .controls]
+
+    private static func camerasTool(_ bridge: PrinterBridge) -> MCPTool {
+        MCPTool(
+            name: "manage_cameras",
+            description: "List the cameras of the app, add, change or delete one, and arrange the camera wall. Everything but list needs the open app. Passwords are entered in the app only.",
+            inputSchema: Schema.object([
+                "action": Schema.choices(CameraAction.self, "save adds or changes a camera; focus enlarges one; wall shows all; settings changes refresh_seconds and fill_frame."),
+                "name": Schema.string("Camera name."),
+                "other_name": Schema.string("Second camera for 'swap'."),
+                "new_name": Schema.string("New name for 'save'."),
+                "brand": Schema.string(choices: CameraBrand.allCases.filter { $0 != .customRTSP }.map(\.rawValue)),
+                "host": Schema.string("IP address for 'save'."),
+                "port": Schema.integer(),
+                "username": Schema.string(),
+                "channel": Schema.integer(),
+                "size": Schema.choices(CameraTileSize.self, "For 'resize'; without a name it applies to all."),
+                "refresh_seconds": Schema.number("0.5, 1, 2, 5 or 10."),
+                "fill_frame": Schema.boolean()
+            ], required: ["action"])
+        ) { arguments in
+            let brand = try arguments.string("brand").map { name -> CameraBrand in
+                guard let brand = CameraBrand(rawValue: name), brand != .customRTSP else {
+                    throw MCPToolError(message: "Unsupported brand '\(name)'. Add custom RTSP cameras in the app.")
+                }
+                return brand
+            }
+            return .success(try await bridge.cameras(try arguments.requiredChoice(CameraAction.self, "action"), CameraRequest(
+                name: arguments.string("name"),
+                otherName: arguments.string("other_name"),
+                newName: arguments.string("new_name"),
+                brand: brand,
+                host: arguments.string("host"),
+                port: arguments.int("port"),
+                username: arguments.string("username"),
+                channel: arguments.int("channel"),
+                size: try arguments.optionalChoice(CameraTileSize.self, "size"),
+                refreshSeconds: arguments.double("refresh_seconds"),
+                fillsFrame: arguments.bool("fill_frame")
+            )))
+        }
+    }
+
+    private static func logTool(_ bridge: PrinterBridge) -> MCPTool {
+        MCPTool(
+            name: "get_printer_log",
+            description: "Last messages between this Mac and the printer, as in the app's console.",
+            inputSchema: Schema.object([
+                "limit": Schema.integer("Number of messages (default: 30).", range: 1...300),
+                "contains": Schema.string("Only messages with this text.")
+            ])
+        ) { arguments in
+            let log = bridge.log(limit: (arguments.int("limit") ?? 30).clamped(to: 1...300), containing: arguments.string("contains"))
+            return .success(log.isEmpty ? "No messages." : log)
+        }
+    }
+
+    private static func rawTool(_ bridge: PrinterBridge) -> MCPTool {
+        MCPTool(
+            name: "send_raw_printer_command",
+            description: "Send a printer method by number, as in the app's console, and return the answer. For diagnosis; prefer the other tools. Starting a print and heated bed leveling are refused.",
+            inputSchema: Schema.object([
+                "method": Schema.integer("Method number, for example 1002 (status)."),
+                "params": ["type": "object", "description": "Parameters of the method (default: none)."]
+            ], required: ["method"])
+        ) { arguments in
+            guard let method = arguments.int("method") else { throw MCPToolError(message: "Missing required argument: method") }
+            return outcome(await bridge.sendRaw(method: method, params: arguments.values.object("params") ?? [:]))
         }
     }
 }

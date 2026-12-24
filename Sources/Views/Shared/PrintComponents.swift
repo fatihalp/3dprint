@@ -3,27 +3,22 @@ import SwiftUI
 struct JobProgressBlock: View {
     let status: PrinterStatus
     let isPaused: Bool
-    var percentFont: Font = .system(size: 44, weight: .semibold, design: .rounded)
+    var percentFont: Font = .system(size: 52, weight: .light, design: .rounded)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.xs) {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
             HStack(alignment: .firstTextBaseline) {
-                Text(Format.percent(status.progress))
-                    .font(percentFont)
-                    .monospacedDigit()
+                Text(Format.percent(status.progress)).font(percentFont).monospacedDigit().contentTransition(.numericText())
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(Format.remaining(status.remainingSeconds))
-                        .font(.callout.weight(.medium))
-                    Text("ETA \(Format.estimatedFinish(afterSeconds: status.remainingSeconds))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(Format.remaining(status.remainingSeconds)).font(.callout.weight(.medium))
+                    Text("Bitiş \(Format.estimatedFinish(afterSeconds: status.remainingSeconds))").font(.caption).foregroundStyle(.secondary)
                 }
                 .monospacedDigit()
             }
             ProgressView(value: Double(status.progress ?? 0), total: 100)
-                .tint(isPaused ? .orange : .accentColor)
-                .accessibilityLabel("Print progress")
+                .tint(isPaused ? Tone.warning.color : .accentColor)
+                .accessibilityLabel("Baskı ilerlemesi")
                 .accessibilityValue(Format.percent(status.progress))
         }
     }
@@ -31,59 +26,26 @@ struct JobProgressBlock: View {
 
 struct PrintControls: View {
     @ObservedObject var printer: PrinterViewModel
-    var controlSize: ControlSize = .large
     @State private var isConfirmingStop = false
 
     var body: some View {
-        HStack(spacing: Spacing.sm) {
-            if printer.phase.isPaused {
-                Button { printer.perform(.resume) } label: {
-                    Label("Resume", systemImage: "play.fill").frame(maxWidth: .infinity)
-                }
-                .tint(.green)
-            } else {
-                Button { printer.perform(.pause) } label: {
-                    Label("Pause", systemImage: "pause.fill").frame(maxWidth: .infinity)
-                }
-                .tint(.orange)
+        HStack(spacing: Spacing.xs) {
+            Button { printer.perform(printer.phase.isPaused ? .resume : .pause) } label: {
+                Label(printer.phase.isPaused ? "Sürdür" : "Duraklat", systemImage: printer.phase.isPaused ? "play.fill" : "pause.fill")
+                    .frame(maxWidth: .infinity)
             }
             Button(role: .destructive) { isConfirmingStop = true } label: {
-                Label("Stop", systemImage: "stop.fill").frame(maxWidth: .infinity)
+                Label("Durdur", systemImage: "stop.fill").foregroundStyle(Tone.critical.color).frame(maxWidth: .infinity)
             }
-            .tint(.red)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(controlSize)
-        .confirmationDialog("Stop the current print?", isPresented: $isConfirmingStop) {
-            Button("Stop Print", role: .destructive) { printer.perform(.stop) }
-            Button("Cancel", role: .cancel) {}
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .confirmationDialog("Baskı durdurulsun mu?", isPresented: $isConfirmingStop) {
+            Button("Baskıyı durdur", role: .destructive) { printer.perform(.stop) }
+            Button("Vazgeç", role: .cancel) {}
         } message: {
-            Text("This cancels the active print job on \(printer.displayName).")
+            Text("Süren baskı iptal olur, kaldığı yerden sürdürülemez.")
         }
-    }
-}
-
-struct TemperatureReadout: View {
-    let label: String
-    let current: Double?
-    var target: Double?
-    var alignment: HorizontalAlignment = .leading
-
-    var body: some View {
-        VStack(alignment: alignment, spacing: 2) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(Format.degrees(current))
-                    .font(.system(.title2, design: .rounded).weight(.semibold))
-                    .foregroundStyle(current == nil ? .secondary : .primary)
-                if current != nil, let target {
-                    Text("/ \(Format.degrees(target))").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .monospacedDigit()
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(label) temperature")
     }
 }
 
@@ -92,12 +54,17 @@ struct TemperatureStrip: View {
 
     var body: some View {
         HStack(alignment: .top) {
-            TemperatureReadout(label: "Nozzle", current: status.nozzleTemperature, target: status.nozzleTarget)
+            Metric(label: "Nozul", value: text(status.nozzleTemperature, status.nozzleTarget))
             Spacer()
-            TemperatureReadout(label: "Bed", current: status.bedTemperature, target: status.bedTarget)
+            Metric(label: "Tabla", value: text(status.bedTemperature, status.bedTarget))
             Spacer()
-            TemperatureReadout(label: "Chamber", current: status.chamberTemperature, alignment: .trailing)
+            Metric(label: "Kabin", value: text(status.chamberTemperature, nil))
         }
+    }
+
+    private func text(_ current: Double?, _ target: Double?) -> String {
+        guard let target, target > 0 else { return Format.degrees(current) }
+        return "\(Format.degrees(current)) / \(Format.degrees(target))"
     }
 }
 
@@ -106,20 +73,19 @@ struct SpeedPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            SectionHeader("Print speed") {
-                Text(printer.status.speedLabel ?? Format.unavailable).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text("Baskı hızı").font(.callout)
+                Spacer()
+                Image(systemName: "info.circle").font(.callout).foregroundStyle(.secondary)
             }
-            Picker("Print speed", selection: Binding(
-                get: { printer.status.speedModeCode ?? SpeedMode.balanced.rawValue },
-                set: { code in
-                    if let mode = SpeedMode(rawValue: code) { printer.perform(.setSpeed(mode)) }
-                }
-            )) {
-                ForEach(SpeedMode.allCases) { Text($0.label).tag($0.rawValue) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            SegmentBar(
+                label: "Baskı hızı",
+                segments: SpeedMode.allCases.map { .init(value: $0, title: $0.turkishLabel, detail: "≈ \($0.factor.formatted(.number.locale(Locale(identifier: "tr_TR"))))x") },
+                selection: SpeedMode(rawValue: printer.status.speedModeCode ?? -1) ?? .balanced
+            ) { printer.perform(.setSpeed($0)) }
         }
+        .help(SpeedMode.explanation)
+        .accessibilityHint(SpeedMode.explanation)
     }
 }
 
@@ -127,14 +93,14 @@ struct LightToggleRow: View {
     @ObservedObject var printer: PrinterViewModel
 
     var body: some View {
-        ToggleRow(title: "Overhead light", value: printer.status.isLightOn) { printer.perform(.setLight(on: $0)) }
+        ToggleRow(title: "Işık", value: printer.status.isLightOn) { printer.perform(.setLight(on: $0)) }
     }
 }
 
 struct JobThumbnail: View {
     let image: NSImage?
     let isLoading: Bool
-    var size: CGFloat = 48
+    var size: CGFloat = 52
 
     var body: some View {
         Group {
@@ -143,14 +109,12 @@ struct JobThumbnail: View {
             } else if isLoading {
                 SkeletonBlock(cornerRadius: Radius.sm)
             } else {
-                Image(systemName: "cube").font(.title3).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.primary.opacity(0.07))
+                Image(systemName: "cube").font(.title3).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.sm))
-        .overlay(RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
+        .background(Surface.control)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
         .accessibilityHidden(true)
     }
 }

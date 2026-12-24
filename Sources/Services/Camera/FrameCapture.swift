@@ -14,13 +14,13 @@ enum CameraError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured(let name): return "Camera \"\(name)\" has no IP address configured."
-        case .missingPassword(let name): return "Enter the password for \(name)."
-        case .emptyStreamURL: return "The RTSP URL is empty."
-        case .invalidURL(let url): return "Invalid camera URL: \(url)"
-        case .ffmpegMissing: return "RTSP capture requires ffmpeg (brew install ffmpeg). Hikvision and Dahua cameras work without it."
-        case .invalidFrame: return "The camera returned an invalid image."
-        case .timedOut(let url): return "Timed out waiting for a frame from \(url)."
+        case .notConfigured(let name): return "\(name) için IP adresi girilmemiş."
+        case .missingPassword(let name): return "\(name) için parola girin."
+        case .emptyStreamURL: return "RTSP adresi boş."
+        case .invalidURL(let url): return "Kamera adresi geçersiz: \(url)"
+        case .ffmpegMissing: return "Bu kamera için ffmpeg gerekli (brew install ffmpeg)."
+        case .invalidFrame: return "Kameradan bozuk görüntü geldi."
+        case .timedOut(let url): return "Kamera yanıt vermedi: \(url)"
         case .streamFailed(let message): return message
         }
     }
@@ -30,11 +30,29 @@ enum CameraError: LocalizedError {
         if case CameraError.missingPassword = error { return true }
         return (error as? ProcessFailure)?.diagnostics.contains("error: 401") ?? false
     }
+
+    /// True when the camera answered but refused this particular request.
+    static func isRefusedRequest(_ error: Error) -> Bool {
+        guard !isAuthenticationFailure(error) else { return false }
+        return (error as? ProcessFailure)?.diagnostics.contains("returned error: ") ?? false
+    }
+}
+
+/// Remembers the largest picture each camera offers, so it is asked for only once.
+private actor SnapshotSizes {
+    static let shared = SnapshotSizes()
+
+    private var sizes: [URL: SnapshotSize?] = [:]
+
+    /// The outer optional is nil while the camera has not been asked yet.
+    func known(for url: URL) -> SnapshotSize?? { sizes[url] }
+    func remember(_ size: SnapshotSize?, for url: URL) { sizes[url] = .some(size) }
 }
 
 enum SnapshotService {
     private static let curlPath = "/usr/bin/curl"
-    private static let snapshotTimeoutSeconds = "6"
+    private static let connectTimeoutSeconds = "4"
+    private static let snapshotTimeoutSeconds = "15"
 
     static func capture(from camera: CameraProfile, printerHost: String) async throws -> Data {
         switch camera.brand {
@@ -50,14 +68,41 @@ enum SnapshotService {
     }
 
     private static func fetchHTTPSnapshot(from camera: CameraProfile, printerHost: String) async throws -> Data {
-        guard camera.isConfigured, let url = camera.snapshotURL() else { throw CameraError.notConfigured(camera.name) }
+        guard camera.isConfigured, let plainURL = camera.snapshotURL() else { throw CameraError.notConfigured(camera.name) }
         guard let password = camera.resolvedPassword() else { throw CameraError.missingPassword(camera.name) }
         do {
-            return try await curlDigest(url: url, username: camera.effectiveUsername, password: password)
+            return try await largestPicture(from: camera.onMainStream, password: password)
+        } catch where CameraError.isRefusedRequest(error) && camera.onMainStream != camera {
+            return try await curlDigest(url: plainURL, username: camera.effectiveUsername, password: password)
         } catch {
             guard FFmpegGrabber.isAvailable, !Task.isCancelled,
-                  let fallback = try? await FFmpegGrabber.frame(from: camera.streamURL(printerHost: printerHost)) else { throw error }
+                  let fallback = try? await FFmpegGrabber.frame(from: camera.onMainStream.streamURL(printerHost: printerHost)) else { throw error }
             return fallback
+        }
+    }
+
+    private static func largestPicture(from camera: CameraProfile, password: String) async throws -> Data {
+        guard let plainURL = camera.snapshotURL() else { throw CameraError.notConfigured(camera.name) }
+        func fetch(_ url: URL) async throws -> Data { try await curlDigest(url: url, username: camera.effectiveUsername, password: password) }
+
+        guard let capabilitiesURL = camera.capabilitiesURL else { return try await fetch(plainURL) }
+        var size: SnapshotSize?
+        if let known = await SnapshotSizes.shared.known(for: capabilitiesURL) {
+            size = known
+        } else {
+            do {
+                size = SnapshotSize.largest(inHikvisionCapabilities: String(decoding: try await fetch(capabilitiesURL), as: UTF8.self))
+            } catch where CameraError.isRefusedRequest(error) {
+                size = nil
+            }
+            await SnapshotSizes.shared.remember(size, for: capabilitiesURL)
+        }
+        guard let size, let sizedURL = camera.snapshotURL(size: size) else { return try await fetch(plainURL) }
+        do {
+            return try await fetch(sizedURL)
+        } catch where CameraError.isRefusedRequest(error) {
+            await SnapshotSizes.shared.remember(nil, for: capabilitiesURL)
+            return try await fetch(plainURL)
         }
     }
 
@@ -67,7 +112,7 @@ enum SnapshotService {
             .replacingOccurrences(of: "\"", with: "\\\"")
         return try await ProcessRunner.run(
             curlPath,
-            arguments: ["--noproxy", "*", "--digest", "--fail", "--silent", "--show-error", "--max-time", snapshotTimeoutSeconds, "--config", "-", url.absoluteString],
+            arguments: ["--noproxy", "*", "--digest", "--fail", "--silent", "--show-error", "--connect-timeout", connectTimeoutSeconds, "--max-time", snapshotTimeoutSeconds, "--config", "-", url.absoluteString],
             input: Data("user = \"\(credentials)\"\n".utf8)
         )
     }
@@ -90,7 +135,7 @@ enum FFmpegGrabber {
             "-rtsp_transport", "tcp",
             "-i", streamURL,
             "-frames:v", "1",
-            "-f", "image2pipe", "-vcodec", "mjpeg", "-"
+            "-f", "image2pipe", "-vcodec", "mjpeg", "-qmin", "1", "-q:v", "1", "-"
         ])
     }
 }

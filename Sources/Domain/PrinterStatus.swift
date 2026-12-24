@@ -27,9 +27,16 @@ enum MachineStatus: Int {
     }
 }
 
+/// `machine_status.sub_status` codes that change what the printer is really doing while `status` stays "printing".
+enum PrintingStage {
+    static let pausing = 2501
+    static let paused: Set<Int> = [2502, 2505]
+}
+
 enum PrinterPhase: Equatable {
     case offline
     case connecting
+    case unknown
     case idle
     case printing
     case pausing
@@ -41,6 +48,7 @@ enum PrinterPhase: Equatable {
         switch self {
         case .offline: return "Offline"
         case .connecting: return "Connecting…"
+        case .unknown: return "Unknown"
         case .idle: return "Idle"
         case .printing: return "Printing"
         case .pausing: return "Pausing"
@@ -58,11 +66,11 @@ enum SlotState {
 
     var label: String {
         switch self {
-        case .loaded: return "Loaded"
-        case .error: return "Error"
-        case .preloaded: return "Preloaded"
-        case .empty: return "Empty"
-        case .standby: return "Standby"
+        case .loaded: return "Takılı"
+        case .error: return "Hata"
+        case .preloaded: return "Hazır"
+        case .empty: return "Boş"
+        case .standby: return "Bekliyor"
         }
     }
 }
@@ -89,15 +97,15 @@ struct FilamentSlot: Identifiable, Equatable {
     }
 
     var shortLabel: String {
-        if isEmpty { return "Empty" }
+        if isEmpty { return "Boş" }
         let label = filamentType.isEmpty ? material : filamentType
         return label.isEmpty ? "—" : label
     }
 
     var displayName: String {
-        if isEmpty { return "Empty" }
+        if isEmpty { return "Boş" }
         if !material.isEmpty { return material }
-        return filamentType.isEmpty ? "Unknown" : filamentType
+        return filamentType.isEmpty ? "Bilinmiyor" : filamentType
     }
 
     var editableProfile: FilamentProfile {
@@ -166,12 +174,18 @@ struct PrinterStatus: Equatable {
         var isKnown: Bool { model != nil && aux != nil && chassis != nil }
     }
 
+    private static let resumedAfterSeconds = 5
+
     var hasTelemetry = false
+    /// True once a full status reply has arrived. The broadcast packets only carry changes, so before that
+    /// missing values mean "not received yet", never "idle".
+    private(set) var hasSnapshot = false
     var printerName: String?
     var modelName: String?
     var firmwareVersion: String?
     var state: String?
     var machineStatus: MachineStatus?
+    var subStatus: Int?
     var progress: Int?
     var filename: String?
     var currentLayer: Int?
@@ -188,12 +202,19 @@ struct PrinterStatus: Equatable {
     var fans = FanSpeeds()
     var isLightOn: Bool?
     var autoRefill: Bool?
-    var exceptions: [Int] = []
+    var exceptions: [Int] { Set(statusExceptions).union(reportedExceptions).sorted() }
     var slots: [FilamentSlot] = []
     var activeTrayID: Int?
     var diskTotalBytes: Int64?
     var diskFreeBytes: Int64?
-    private var jobID = ""
+    /// The printer sends an error once and soon reports an empty list again, even while the job stays paused by it.
+    /// So the last error is kept until the job prints on, ends or is replaced. Only the print time shows that reliably:
+    /// it stands still during a pause, while the stage codes also change when filament is loaded or pulled back.
+    private(set) var alerts: [Int] = []
+    private var elapsedAtAlert: Int?
+    private(set) var jobID = ""
+    private var statusExceptions: [Int] = []
+    private var reportedExceptions: [Int] = []
 
     var normalizedState: String {
         (state ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -209,14 +230,22 @@ struct PrinterStatus: Equatable {
         }
         if let machineStatus {
             switch machineStatus {
-            case .idle: return .idle
-            case .printing: return .printing
+            case .idle: return hasSnapshot ? .idle : .unknown
+            case .printing:
+                if let subStatus, PrintingStage.paused.contains(subStatus) { return .paused }
+                return subStatus == PrintingStage.pausing ? .pausing : .printing
             default: return .busy(machineStatus.label)
             }
         }
         if normalizedState == "printing" { return .printing }
         if !normalizedState.isEmpty { return .busy(normalizedState.capitalized) }
-        return .idle
+        return .unknown
+    }
+
+    /// Auto-refill may switch to another spool, which matters when that spool is a different material or colour.
+    func feedingWarning(expected slot: Int) -> String? {
+        guard hasActiveJob, currentLayer ?? 0 > 0, let activeTrayID, activeTrayID >= 0, activeTrayID != slot else { return nil }
+        return "A\(slot + 1) seçildi, yazıcı A\(activeTrayID + 1) yuvasından besliyor."
     }
 
     var hasActiveJob: Bool {
@@ -228,14 +257,49 @@ struct PrinterStatus: Equatable {
 
     var isPrinting: Bool { phase == .printing }
 
+    /// Why the job stands still; nil when it does not.
+    var pauseReason: String? {
+        guard phase == .paused || phase == .pausing else { return nil }
+        return alerts.isEmpty ? "Yazıcı bir neden bildirmedi." : alertText
+    }
+
+    var alertText: String { alerts.map { "\(PrinterAlert.describe($0)) (\($0))." }.joined(separator: "\n") }
+
+    static func hasPrintedOn(from before: Int, to now: Int) -> Bool { now > before + resumedAfterSeconds }
+
+    mutating func restoreAlerts(_ codes: [Int]) {
+        alerts = codes
+        elapsedAtAlert = elapsedSeconds
+    }
+
+    /// A new job may start only when the full status is known and nothing is running, paused or in error.
+    var startBlocker: String? {
+        if let code = exceptions.first(where: PrinterAlert.isBlocking) { return "Yazıcı hata veriyor: \(PrinterAlert.describe(code)) (\(code))" }
+        guard hasSnapshot else { return "Yazıcının tam durumu henüz alınamadı." }
+        switch phase {
+        case .idle, .completed: return hasActiveJob ? "Yazıcıda süren bir iş var." : nil
+        default: return "Yazıcı hazır değil (\(phase.turkishLabel))."
+        }
+    }
+
     var speedLabel: String? { speedModeCode.map(SpeedMode.label(forCode:)) }
 
     var slotsByID: [Int: FilamentSlot] {
         Dictionary(slots.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
     }
 
-    mutating func apply(_ payload: JSONObject) {
+    mutating func apply(_ payload: JSONObject, isSnapshot: Bool = false) {
+        let previousJob = jobID
         hasTelemetry = true
+        defer {
+            if !exceptions.isEmpty {
+                restoreAlerts(exceptions)
+            } else if phase == .idle || !previousJob.isEmpty && jobID != previousJob
+                || phase == .printing && Self.hasPrintedOn(from: elapsedAtAlert ?? 0, to: elapsedSeconds ?? 0) {
+                alerts = []
+            }
+        }
+        if isSnapshot { hasSnapshot = true }
         applyAttributes(payload)
         applyStorage(payload)
         applyMachine(payload)
@@ -243,6 +307,9 @@ struct PrinterStatus: Equatable {
         if let job = payload.object("print_status") { applyJob(job) }
         applySensors(payload)
         applyCanvas(payload)
+        if let report = payload.object("exception") {
+            reportedExceptions = (report.object("exception_code") ?? [:]).keys.compactMap(Int.init)
+        }
     }
 
     private mutating func applyAttributes(_ payload: JSONObject) {
@@ -252,6 +319,8 @@ struct PrinterStatus: Equatable {
     }
 
     private mutating func applyStorage(_ payload: JSONObject) {
+        // File listings also carry a "total", but there it counts files.
+        guard payload["file_list"] == nil else { return }
         if let total = (payload.firstValue(forKeys: ["total", "total_size", "capacity"]) as? NSNumber)?.int64Value {
             diskTotalBytes = total
         }
@@ -263,7 +332,8 @@ struct PrinterStatus: Equatable {
     private mutating func applyMachine(_ payload: JSONObject) {
         if let progress = payload.int("progress") { self.progress = progress }
         if let code = payload.int("status") { machineStatus = MachineStatus(rawValue: code) }
-        if let exceptions = payload["exception_status"] as? [Int] { self.exceptions = exceptions }
+        if let code = payload.int("sub_status") { subStatus = code }
+        if let codes = payload["exception_status"] as? [Int] { statusExceptions = codes }
     }
 
     private mutating func applyJob(_ job: JSONObject) {

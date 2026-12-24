@@ -8,6 +8,15 @@ enum CameraBrand: String, CaseIterable, Codable, Identifiable {
 
     var id: String { rawValue }
 
+    /// The raw values are stored with the cameras; people read these.
+    var title: String {
+        switch self {
+        case .hikvision, .dahua: return rawValue
+        case .cc2Internal: return "Yazıcı"
+        case .customRTSP: return "RTSP"
+        }
+    }
+
     var defaultPort: Int {
         self == .cc2Internal ? 8080 : 554
     }
@@ -73,10 +82,29 @@ struct CameraProfile: Codable, Identifiable, Equatable {
         }
     }
 
-    func snapshotURL() -> URL? {
+    /// The same camera on its main stream, which carries the full resolution of the sensor.
+    var onMainStream: CameraProfile {
+        var main = self
+        switch brand {
+        case .hikvision: main.channel = channel < 100 ? channel * 100 + 1 : channel / 100 * 100 + 1
+        case .dahua: main.subtype = 0
+        case .cc2Internal, .customRTSP: break
+        }
+        return main
+    }
+
+    /// Lists the picture sizes a Hikvision camera supports. Other brands send their largest picture without being asked.
+    var capabilitiesURL: URL? {
+        guard brand == .hikvision, !trimmedHost.isEmpty else { return nil }
+        return URL(string: "http://\(trimmedHost)/ISAPI/Streaming/channels/\(channel)/capabilities")
+    }
+
+    func snapshotURL(size: SnapshotSize? = nil) -> URL? {
         guard !trimmedHost.isEmpty else { return nil }
         switch brand {
-        case .hikvision: return URL(string: "http://\(trimmedHost)/ISAPI/Streaming/channels/\(channel)/picture")
+        case .hikvision:
+            let query = size.map { "?videoResolutionWidth=\($0.width)&videoResolutionHeight=\($0.height)" } ?? ""
+            return URL(string: "http://\(trimmedHost)/ISAPI/Streaming/channels/\(channel)/picture\(query)")
         case .dahua: return URL(string: "http://\(trimmedHost)/cgi-bin/snapshot.cgi?channel=\(channel)")
         case .cc2Internal, .customRTSP: return nil
         }
@@ -88,6 +116,23 @@ struct CameraProfile: Codable, Identifiable, Equatable {
         guard !password.isEmpty else { return "\(user)@" }
         let secret = password.addingPercentEncoding(withAllowedCharacters: allowed) ?? password
         return "\(user):\(secret)@"
+    }
+}
+
+struct SnapshotSize: Hashable, Sendable {
+    let width: Int
+    let height: Int
+
+    /// Reads the largest size from `<videoResolutionWidth opt="1280,1920">` and its matching height list.
+    static func largest(inHikvisionCapabilities xml: String) -> SnapshotSize? {
+        func options(_ tag: String) -> [Int] {
+            guard let start = xml.range(of: "<\(tag) opt=\""),
+                  let end = xml.range(of: "\"", range: start.upperBound..<xml.endIndex) else { return [] }
+            return xml[start.upperBound..<end.lowerBound].split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        }
+        let widths = options("videoResolutionWidth"), heights = options("videoResolutionHeight")
+        guard widths.count == heights.count else { return nil }
+        return zip(widths, heights).map(SnapshotSize.init).max { $0.width * $0.height < $1.width * $1.height }
     }
 }
 

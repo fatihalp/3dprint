@@ -59,10 +59,7 @@ final class MJPEGStream: @unchecked Sendable {
                 extractor.append(chunk).forEach { if isCurrent(process) { onFrame($0) } }
             }
             process.waitUntilExit()
-            let diagnostics = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let message = diagnostics.isEmpty ? "Camera unreachable at \(url.absoluteString) (enable LAN Only Mode on the printer)." : diagnostics
-            finish(process, failure: message, onFailure: onFailure)
+            finish(process, failure: "Kameraya ulaşılamadı. Yazıcı açık, Yalnız LAN ayarı etkin olmalı.", onFailure: onFailure)
         }
     }
 

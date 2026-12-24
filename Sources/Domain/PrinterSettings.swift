@@ -19,7 +19,7 @@ struct PrinterSettings: Equatable {
     }
 
     var missingFieldsMessage: String? {
-        isComplete ? nil : "Enter the printer IP address, serial number and LAN access code."
+        isComplete ? nil : "IP adresini, seri numarasını ve erişim kodunu girin."
     }
 }
 
@@ -34,6 +34,11 @@ enum PrinterSettingsStore {
         static let ip = "PRINTER_IP"
         static let serialNumber = "PRINTER_SN"
         static let accessCode = "PRINTER_ACCESS_CODE"
+    }
+
+    static var hasEnvironmentOverrides: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return [EnvironmentKey.ip, EnvironmentKey.serialNumber, EnvironmentKey.accessCode].contains { environment[$0] != nil }
     }
 
     static func load(environment: [String: String] = [:]) -> PrinterSettings {

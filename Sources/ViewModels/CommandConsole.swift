@@ -18,10 +18,10 @@ struct CommandRecord: Identifiable, Equatable {
 
     var badgeText: String {
         switch outcome {
-        case .pending: return "PENDING"
-        case .succeeded(let latency): return "OK · \(latency)ms"
-        case .failed(let code, _, let latency): return "ERR \(code) · \(latency)ms"
-        case .timedOut: return "TIMEOUT"
+        case .pending: return "Bekliyor"
+        case .succeeded(let latency): return "Tamam · \(latency) ms"
+        case .failed(let code, _, let latency): return "Hata \(code) · \(latency) ms"
+        case .timedOut: return "Yanıt yok"
         }
     }
 }

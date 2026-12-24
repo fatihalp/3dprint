@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 final class CameraViewModel: ObservableObject {
-    static let refreshIntervals: [Double] = [0.5, 1, 2, 5]
+    static let refreshIntervals: [Double] = [0.5, 1, 2, 5, 10]
     private static let toastDuration: Duration = .seconds(2.8)
 
     @Published private(set) var cameras: [CameraProfile]
@@ -12,7 +12,8 @@ final class CameraViewModel: ObservableObject {
     @Published private(set) var isPaused = false
     @Published private(set) var toast: String?
     @Published private var preferences: [UUID: CameraTilePreference]
-    @Published var refreshInterval = 1.0
+    /// Pictures matter more than motion here, so cameras get time to send their largest one.
+    @Published var refreshInterval = 2.0
     @Published var fillsFrame = false
     @Published var isManagerPresented = false
 
@@ -48,6 +49,17 @@ final class CameraViewModel: ObservableObject {
     /// The enlarged camera, or nil when the whole wall is shown.
     var focusedCamera: CameraProfile? {
         wall.first { $0.id == focusedID }
+    }
+
+    /// The camera to follow a print with: the enlarged one, else the one enlarged last.
+    var watchedCamera: CameraProfile? {
+        focusedCamera ?? wall.first { $0.id == selectedID } ?? wall.first
+    }
+
+    /// Enlarges the watched camera, so a print can be followed.
+    func watch() {
+        if isPaused { start() }
+        if let watchedCamera, wall.count > 1 { focus(watchedCamera.id) }
     }
 
     var hasMixedSizes: Bool { Set(wall.map { size(of: $0.id) }).count > 1 }
@@ -169,9 +181,9 @@ final class CameraViewModel: ObservableObject {
         let url = downloads.appendingPathComponent("printer_cam_\(name)_\(Format.fileStamp(Date())).jpg")
         do {
             try data.write(to: url)
-            showToast("\(camera.name) saved to Downloads")
+            showToast("\(camera.name) görüntüsü İndirilenler'e kaydedildi")
         } catch {
-            showToast("Save failed: \(error.localizedDescription)")
+            showToast("Kaydedilemedi: \(error.localizedDescription)")
         }
     }
 
@@ -179,7 +191,7 @@ final class CameraViewModel: ObservableObject {
         CameraFeed(
             profile: profile,
             printerHost: printerHost,
-            refreshInterval: { [weak self] in self?.refreshInterval ?? 1 },
+            refreshInterval: { [weak self] in self?.refreshInterval ?? 2 },
             onPhaseChange: { [weak self] in self?.objectWillChange.send() }
         )
     }

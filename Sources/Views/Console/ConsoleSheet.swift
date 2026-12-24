@@ -1,9 +1,9 @@
 import SwiftUI
 
 private enum ConsoleTab: String, CaseIterable, Identifiable {
-    case commands = "RPC commands"
-    case traffic = "MQTT TX / RX"
-    case status = "Live status JSON"
+    case commands = "Komutlar"
+    case traffic = "Trafik"
+    case status = "Son durum"
 
     var id: String { rawValue }
 }
@@ -24,30 +24,17 @@ struct ConsoleSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tab = ConsoleTab.commands
 
-    private var registrationPill: (text: String, tone: Tone) {
-        guard printer.isConnected else { return ("Control: unavailable", .neutral) }
-        switch printer.registration {
-        case .pending: return ("Control: pending…", .warning)
-        case .accepted: return ("Control: registered", .positive)
-        case .rejected: return ("Control: rejected", .critical)
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            SheetHeader(systemImage: "terminal.fill", title: "Developer console", subtitle: "MQTT and RPC inspector") {
-                HStack(spacing: Spacing.xs) {
-                    StatusPill(text: printer.isConnected ? "Broker: connected" : "Broker: offline", tone: printer.isConnected ? .positive : .critical)
-                    StatusPill(text: registrationPill.text, tone: registrationPill.tone)
-                    Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
-                }
+            SheetHeader(title: "Konsol") {
+                Button("Kapat") { dismiss() }.keyboardShortcut(.cancelAction)
             }
 
             if let rejection = printer.registration.rejectionMessage {
-                Banner(tone: .critical, systemImage: "exclamationmark.triangle.fill", title: "Control session rejected", message: rejection)
+                Banner(tone: .critical, systemImage: "exclamationmark.triangle.fill", title: "Yazıcı komut kabul etmiyor", message: rejection)
             }
 
-            Picker("Console section", selection: $tab) {
+            Picker("Bölüm", selection: $tab) {
                 ForEach(ConsoleTab.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
@@ -77,17 +64,17 @@ private struct CommandsPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             HStack {
-                Text("\(console.records.count) tracked commands").font(.caption).foregroundStyle(.secondary)
+                Text("\(console.records.count) komut").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Copy report") { Pasteboard.copy(report) }.controlSize(.small)
-                Button("Clear") { console.clearRecords() }.controlSize(.small)
+                Button("Kopyala") { Pasteboard.copy(report) }.controlSize(.small)
+                Button("Temizle") { console.clearRecords() }.controlSize(.small)
             }
 
             if console.records.isEmpty {
                 ContentUnavailableView(
-                    "No commands sent yet",
+                    "Henüz komut yok",
                     systemImage: "terminal",
-                    description: Text("Every control action appears here with its exact TX/RX JSON and the printer's confirmation.")
+                    description: Text("Gönderilen her komut yazıcının yanıtıyla burada görünür.")
                 )
             } else {
                 ScrollView {
@@ -108,18 +95,18 @@ private struct CommandsPane: View {
 
     private var rawTester: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            SectionHeader("Raw RPC tester")
+            Text("Ham komut").font(.callout).foregroundStyle(.secondary)
             HStack(spacing: Spacing.xs) {
-                TextField("Method", text: $customMethod).frame(width: 90)
-                TextField(#"JSON params, e.g. {"power": 0}"#, text: $customParams)
-                Button("Send RPC", action: sendCustomCommand)
+                TextField("Yöntem", text: $customMethod).frame(width: 90)
+                TextField(#"{"power": 0}"#, text: $customParams)
+                Button("Gönder", action: sendCustomCommand)
                     .buttonStyle(.borderedProminent)
                     .disabled(!printer.isConnected)
             }
             .textFieldStyle(.roundedBorder)
             .font(.system(.callout, design: .monospaced))
             if let customError {
-                Text(customError).font(.caption).foregroundStyle(.red)
+                Text(customError).font(.caption).foregroundStyle(Tone.critical.color)
             }
         }
     }
@@ -134,19 +121,23 @@ private struct CommandsPane: View {
     private func sendCustomCommand() {
         customError = nil
         guard let method = Int(customMethod.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            customError = "Method must be an integer (e.g. 1029)."
+            customError = "Yöntem bir sayı olmalı, örneğin 1029."
+            return
+        }
+        guard method != RPCMethod.autoLevel.rawValue else {
+            customError = "Tabla ölçümü bu uygulamada kapalıdır."
             return
         }
         let raw = customParams.trimmingCharacters(in: .whitespacesAndNewlines)
         var params: JSONObject = [:]
         if !raw.isEmpty {
             guard let object = JSON.object(from: raw) else {
-                customError = #"Params must be a valid JSON object (e.g. {"power": 0})."#
+                customError = #"Değerler geçerli JSON olmalı, örneğin {"power": 0}."#
                 return
             }
             params = object
         }
-        printer.perform(PrinterCommand(method: method, label: "Raw RPC \(method)", params: params, followUps: []))
+        printer.perform(PrinterCommand(method: method, label: "Ham komut \(method)", params: params, followUps: []))
     }
 }
 
@@ -160,45 +151,34 @@ private struct CommandRow: View {
             Button(action: toggle) {
                 HStack(spacing: Spacing.sm) {
                     Text(Format.clockWithMilliseconds(record.sentAt)).foregroundStyle(.secondary)
-                    Text("#\(record.id)").fontWeight(.semibold).foregroundStyle(.secondary)
-                    Text("m:\(record.method)")
-                        .fontWeight(.semibold)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                    Text(verbatim: "\(record.method)").foregroundStyle(.secondary)
                     Text(record.label).font(.callout.weight(.medium))
                     Spacer()
                     if record.outcome == .pending { ProgressView().controlSize(.mini) }
-                    StatusPill(text: record.badgeText, tone: record.tone, systemImage: nil)
+                    StatusPill(text: record.badgeText, tone: record.tone)
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down").font(.caption2).foregroundStyle(.secondary)
                 }
                 .font(.system(.caption, design: .monospaced))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint(isExpanded ? "Collapse details" : "Expand details")
+            .accessibilityHint(isExpanded ? "Ayrıntıyı kapat" : "Ayrıntıyı aç")
 
             if case .failed(_, let message, _) = record.outcome {
-                Text("Reason: \(message)").font(.caption).foregroundStyle(.red)
+                Text("Neden: \(message)").font(.caption).foregroundStyle(Tone.critical.color)
             }
             if isExpanded {
-                payload("TX request", record.requestJSON)
-                payload("RX response", record.responseJSON ?? "No response received from the printer.", isMissing: record.responseJSON == nil)
+                payload("Gönderilen", record.requestJSON)
+                payload("Yanıt", record.responseJSON ?? "Yazıcı yanıt vermedi.", isMissing: record.responseJSON == nil)
             }
         }
-        .card(record.tone == .neutral ? .neutral : record.tone, padding: Spacing.sm)
+        .card(padding: Spacing.sm)
     }
 
     private func payload(_ title: String, _ text: String, isMissing: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
             Text(title).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            Text(text)
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(isMissing ? Color.orange : Color.primary)
-                .textSelection(.enabled)
-                .padding(Spacing.xs)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 6))
+            CodeBlock(text: text, tint: isMissing ? Tone.warning.color : .primary.opacity(0.85))
         }
     }
 }
@@ -215,13 +195,13 @@ private struct TrafficPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
-                Toggle("Hide periodic api_status", isOn: $hidesStatusUpdates).toggleStyle(.checkbox).font(.caption)
+                Toggle("Durum yayınlarını gizle", isOn: $hidesStatusUpdates).toggleStyle(.checkbox).font(.caption)
                 Spacer()
-                Button("Copy all") {
+                Button("Kopyala") {
                     Pasteboard.copy(entries.map { "[\(Format.clockWithMilliseconds($0.timestamp))] \($0.direction.rawValue) \($0.topic)\n\($0.payload)" }.joined(separator: "\n\n"))
                 }
                 .controlSize(.small)
-                Button("Clear") { console.clearTraffic() }.controlSize(.small)
+                Button("Temizle") { console.clearTraffic() }.controlSize(.small)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: Spacing.xs) {
@@ -238,9 +218,7 @@ private struct TrafficPane: View {
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                         }
-                        .padding(Spacing.xs)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 6))
+                        .card(padding: Spacing.sm)
                     }
                 }
             }
@@ -259,21 +237,16 @@ private struct StatusPayloadPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
-                Text("Latest api_status payload received from the printer").font(.caption).foregroundStyle(.secondary)
+                Text("Yazıcının son durum yayını").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Request status") { printer.perform(.refreshStatus) }
+                Button("Yenile") { printer.perform(.refreshStatus) }
                     .controlSize(.small)
                     .disabled(!printer.isConnected)
-                CopyButton(title: "Copy JSON", text: prettyPayload).controlSize(.small).disabled(prettyPayload.isEmpty)
+                CopyButton(title: "Kopyala", text: prettyPayload).controlSize(.small).disabled(prettyPayload.isEmpty)
             }
             ScrollView {
-                Text(prettyPayload.isEmpty ? "No api_status received yet." : prettyPayload)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(Spacing.sm)
+                CodeBlock(text: prettyPayload.isEmpty ? "Henüz durum gelmedi." : prettyPayload)
             }
-            .background(Color.black.opacity(0.28), in: RoundedRectangle(cornerRadius: Radius.sm))
         }
     }
 }

@@ -17,9 +17,8 @@ struct CameraPane: View {
         }
         .padding(.top, Self.titlebarInset)
         .padding([.horizontal, .bottom], Spacing.xs)
-        .background(Color.black)
+        .background(Surface.canvas)
         .overlay(alignment: .top) { toast.padding(.top, Self.titlebarInset + Spacing.sm) }
-        .environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder
@@ -29,7 +28,7 @@ struct CameraPane: View {
                 .font(.caption.weight(.medium))
                 .padding(.horizontal, Spacing.sm)
                 .padding(.vertical, Spacing.xs)
-                .background(.ultraThinMaterial, in: Capsule())
+                .glassEffect(in: Capsule())
                 .transition(.opacity)
         }
     }
@@ -51,42 +50,42 @@ struct CameraPane: View {
     private var controlBar: some View {
         HStack(spacing: 0) {
             if camera.focusedCamera != nil {
-                Button { camera.focus(nil) } label: { Label("All cameras", systemImage: "square.grid.2x2").font(.caption.weight(.medium)) }
+                Button { camera.focus(nil) } label: { Label("Tüm kameralar", systemImage: "square.grid.2x2").font(.caption.weight(.medium)) }
                     .buttonStyle(.plain)
                     .padding(.horizontal, Spacing.xs)
                     .keyboardShortcut(.cancelAction)
-                    .help("Show all cameras (Esc)")
+                    .help("Bütün kameraları göster (Esc)")
             } else if camera.hasMixedSizes {
-                IconButton(systemImage: "square.grid.2x2", label: "Make all cameras the same size") { camera.equalizeSizes() }
+                IconButton(systemImage: "square.grid.2x2", label: "Kameraları eşit boyutlandır") { camera.equalizeSizes() }
             }
             if camera.cameras.contains(where: { $0.brand != .cc2Internal }) { refreshMenu }
-            IconButton(systemImage: camera.isPaused ? "play.fill" : "pause.fill", label: camera.isPaused ? "Resume all cameras" : "Pause all cameras") {
+            IconButton(systemImage: camera.isPaused ? "play.fill" : "pause.fill", label: camera.isPaused ? "Kameraları sürdür" : "Kameraları duraklat") {
                 camera.togglePause()
             }
-            IconButton(systemImage: "arrow.clockwise", label: "Reconnect all cameras") { camera.start() }
+            IconButton(systemImage: "arrow.clockwise", label: "Kameralara yeniden bağlan") { camera.start() }
             IconButton(
                 systemImage: camera.fillsFrame ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward",
-                label: camera.fillsFrame ? "Show whole picture" : "Crop pictures to fill tiles"
+                label: camera.fillsFrame ? "Görüntünün tamamını göster" : "Kareyi doldur"
             ) { withAnimation(.easeInOut(duration: 0.2)) { camera.fillsFrame.toggle() } }
-            IconButton(systemImage: "slider.horizontal.3", label: "Manage cameras") { camera.isManagerPresented = true }
+            IconButton(systemImage: "slider.horizontal.3", label: "Kameralar") { camera.isManagerPresented = true }
         }
         .fixedSize()
     }
 
     private var refreshMenu: some View {
         Menu {
-            Picker("Refresh Rate", selection: $camera.refreshInterval) {
-                ForEach(CameraViewModel.refreshIntervals, id: \.self) { Text("Every \($0.formatted()) s").tag($0) }
+            Picker("Yenileme aralığı", selection: $camera.refreshInterval) {
+                ForEach(CameraViewModel.refreshIntervals, id: \.self) { Text("\($0.formatted()) saniyede bir").tag($0) }
             }
             .pickerStyle(.inline)
         } label: {
-            Label("\(camera.refreshInterval.formatted()) s", systemImage: "timer").font(.caption.weight(.medium))
+            Label("\(camera.refreshInterval.formatted()) sn", systemImage: "timer").font(.caption.weight(.medium))
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .padding(.horizontal, Spacing.xs)
-        .help("How often external cameras refresh")
+        .help("Dış kameraların yenilenme sıklığı")
     }
 }
 
@@ -110,17 +109,17 @@ private struct OffWallChip: View {
                     Circle().fill(feed.phase.tone.color).frame(width: 6, height: 6)
                 }
                 Text(profile.name).fontWeight(.medium)
-                Text(isHidden ? "Hidden" : feed.phase.label).foregroundStyle(.secondary)
+                Text(isHidden ? "Gizli" : feed.phase.label).foregroundStyle(.secondary)
             }
             .font(.caption)
             .lineLimit(1)
             .padding(.horizontal, Spacing.sm)
             .padding(.vertical, Spacing.xxs + 1)
-            .background(Color.white.opacity(0.1), in: Capsule())
+            .background(Surface.control, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(isHidden ? "Show \(profile.name)" : "Show details")
+        .help(isHidden ? "\(profile.name) kamerasını göster" : "Ayrıntı")
         .onChange(of: isHidden) { isShowingDetails = false }
         .popover(isPresented: $isShowingDetails, arrowEdge: .top) {
             CameraIssue(camera: camera, profile: profile, feed: feed).padding(Spacing.md).frame(width: 340)
@@ -139,19 +138,19 @@ private struct CameraIssue: View {
             Text(profile.name).font(.headline)
             switch feed.phase {
             case .needsPassword:
-                Text("\(profile.trimmedHost) needs the password for \(profile.effectiveUsername).")
+                Text("\(profile.trimmedHost) için \(profile.effectiveUsername) kullanıcısının parolası gerekli.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                SecureField("Camera password", text: $password).textFieldStyle(.roundedBorder).onSubmit(signIn)
-                actions { Button("Connect", action: signIn).buttonStyle(.borderedProminent).disabled(password.isEmpty) }
+                SecureField("Kamera parolası", text: $password).textFieldStyle(.roundedBorder).onSubmit(signIn)
+                actions { Button("Bağlan", action: signIn).buttonStyle(.borderedProminent).disabled(password.isEmpty) }
             case .failed(let message):
                 Text(message)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Retrying automatically.").font(.caption).foregroundStyle(.secondary)
-                actions { Button("Try now") { camera.retry(profile.id) }.buttonStyle(.borderedProminent) }
+                Text("Kendiliğinden yeniden denenir.").font(.caption).foregroundStyle(.secondary)
+                actions { Button("Şimdi dene") { camera.retry(profile.id) }.buttonStyle(.borderedProminent) }
             case .connecting, .live, .reconnecting, .paused:
                 Text(feed.phase.label).font(.callout).foregroundStyle(.secondary)
                 actions { EmptyView() }
@@ -166,7 +165,7 @@ private struct CameraIssue: View {
 
     private func actions(@ViewBuilder primary: () -> some View) -> some View {
         HStack {
-            Button("Hide camera") { camera.setHidden(true, for: profile.id) }
+            Button("Kamerayı gizle") { camera.setHidden(true, for: profile.id) }
             Spacer()
             primary()
         }
@@ -180,19 +179,19 @@ private struct CameraEmptyState: View {
 
     var body: some View {
         if visible.isEmpty {
-            message("All cameras are hidden", detail: "Select a camera below to show it.", systemImage: "eye.slash")
+            message("Bütün kameralar gizli", detail: "Göstermek için aşağıdan birini seçin.", systemImage: "eye.slash")
         } else if visible.contains(where: { camera.feed(for: $0.id).phase == .connecting }) {
             ZStack {
                 SkeletonBlock(cornerRadius: Radius.sm).opacity(0.5)
-                message("Connecting to cameras…", detail: nil, systemImage: "video")
+                message("Kameralara bağlanılıyor…", detail: nil, systemImage: "video")
             }
         } else if visible.count == 1, let only = visible.first {
             CameraIssue(camera: camera, profile: only, feed: camera.feed(for: only.id))
                 .padding(Spacing.lg)
                 .frame(width: 420)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.lg))
+                .background(Surface.card, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         } else {
-            message("No camera is available", detail: "Select a camera below to see what went wrong.", systemImage: "video.slash")
+            message("Görüntü yok", detail: "Nedenini görmek için aşağıdan bir kamera seçin.", systemImage: "video.slash")
         }
     }
 

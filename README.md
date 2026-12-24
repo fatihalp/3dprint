@@ -1,6 +1,6 @@
 # 3D Print
 
-Native macOS app for monitoring and controlling an Elegoo Centauri Carbon 2 over the local network. It includes a live camera view, `.gcode` upload, a menu bar widget and a built-in MCP server for AI assistants.
+Native macOS app for monitoring and controlling an Elegoo Centauri Carbon 2 over the local network. It previews, slices and prints models without opening ElegooSlicer, shows live cameras, and has a menu bar widget and a built-in MCP server for AI assistants.
 
 ## Requirements
 
@@ -30,6 +30,23 @@ open "build/3D Print.app"
   ```
 - **Environment overrides:** `PRINTER_IP`, `PRINTER_SN`, `PRINTER_ACCESS_CODE` and `CAMERA_PASSWORD` take precedence over saved settings.
 
+## Printing a Model
+
+The **Yazdır** tab takes a `.stl`, `.obj`, `.3mf` (one object) or `.gcode` file:
+
+1. The model appears on the bed. The front right corner (X 246–256, Y 0–20) is kept free.
+2. The app recommends settings from the ElegooSlicer profiles, the shape, the filament in the chosen slot and the goal (fast draft, normal, strong), with short reasons.
+3. **Dilimle** runs the ElegooSlicer command line in the background, so ElegooSlicer must be installed. The layers, time, weight and supports are then shown.
+4. The G-code is checked for plate type, reserved corner and material before it can be sent. **Yazdır** asks for confirmation, uploads and starts.
+
+### Test Print
+
+**Test baskısı** in the Durum tab checks the printer with one click and no confirmation, so the bed must be empty. The app slices a small part (base, two towers, a 45° overhang and a bridge, about 15 minutes in PLA) for the filament in the slot, turns the light on, enlarges the camera, uploads and starts. It can be cancelled until the start command is sent. While it prints, the card says what to look for in each step and keeps a camera picture of it. The app does not judge the print; you do. The pictures are kept until the card is closed or the app quits.
+
+Heated-bed leveling never runs for a print: the option stays off and every `BED_MESH_CALIBRATE` line is commented out.
+
+**Yapay zeka ile iyileştir** uses Apple's on-device model when it is available. Otherwise it uses the installed `claude` command with its own sign-in, and first shows which data leaves the Mac: measurements and settings, never the model file. Answers may only change listed settings within safe limits; anything else is ignored. Without AI the rules still work. The app stores no API key.
+
 ## Architecture
 
 ```
@@ -37,15 +54,25 @@ Sources/
   main.swift                 entry point: GUI, or MCP server with --mcp
   App/                       AppDelegate, main menu
   Domain/                    models and pure logic: status parser, commands, settings, formatting
-  Services/                  MQTT client, file server, camera streaming, process runner
-  ViewModels/                printer, upload, camera and console state (@MainActor)
-  MCP/                       stdio MCP server, tool definitions, printer bridge
-  Views/                     SwiftUI: design system, inspector tabs, camera, console, menu bar
+  Services/                  MQTT client, upload and start, slicing, G-code reader, AI, cameras
+  ViewModels/                printer, print job, camera and console state (@MainActor)
+  MCP/                       stdio MCP server, socket to the running app, tool definitions
+  Views/                     SwiftUI: design system, inspector tabs, print preview, camera, console, menu bar
 ```
 
+- The printer accepts only a few clients. `--mcp` processes ask the open app through a private Unix socket in Application Support and connect on their own only while it is closed. One session keeps working when the app opens or closes, and it gives up its own connection within five seconds of the app opening.
+- Files are uploaded with HTTP `PUT /upload` in 1 MiB chunks, then checked against the file list of the printer. A start counts only when the printer confirms it or reports that file as printing.
+- The printer sends its status as partial updates. The state stays unknown until a full report arrives.
+- The printer names the cause of a pause only once. The app keeps it until the job prints on, also after a restart (`JobMemory`). When the app was closed at that moment the cause is unknown, and it says so.
+- The file of a print that is uploaded from this Mac, by the app or over MCP, opens in the Yazdır tab by itself. Prints started elsewhere show the printer's thumbnail.
+- The app is always dark. Colours, surfaces and spacing are defined once in `Views/DesignSystem/Theme.swift`; colour is used for state only.
+- The speed ratios (0.5x, 1x, 1.3x, 1.6x) are estimates. ElegooSlicer's control page uses them for the first Centauri Carbon and gives none for the Centauri Carbon 2.
+- Heated bed leveling cannot be started from the app or over MCP.
 - The app and the MCP server share one `CC2Client` and one `PrinterStatus` parser.
 - Every printer command is a typed `PrinterCommand`; requests are correlated with the printer's responses, so both the UI and MCP report real confirmation or failure.
 - Views are plain SwiftUI over observable view models. Loading states use skeleton placeholders, and the interface follows the system appearance, Reduce Motion and VoiceOver.
+- External cameras are read as single pictures, sharpness before frame rate: always the main stream, on Hikvision at the largest size the camera lists, every 2 seconds by default. An enlarged camera can be zoomed up to 8x with a pinch or the magnifier buttons.
+- ElegooSlicer runs one job at a time, because copies running side by side mix up each other's settings.
 - Camera access shells out to `curl` and optionally `ffmpeg`: `curl` provides digest authentication and unbuffered MJPEG streaming without third-party dependencies.
 
 ## MCP Server
@@ -63,19 +90,28 @@ The app contains a stdio [Model Context Protocol](https://modelcontextprotocol.i
 }
 ```
 
+The tools cover everything the app does. Slow work on the Mac (slicing, previews, checks) does not hold back a stop command.
+
 Control tools wait for the printer's response and report its confirmation or error. If the printer does not answer in time, the result says so and suggests verifying with `get_printer_status`.
 
 ### Tools
 
 | Tool | Purpose |
 | --- | --- |
-| `get_printer_status` | Live state, print progress, layers, temperatures, fans, position, CANVAS slots, storage and alerts. Unknown values are `null`. |
+| `get_printer_status` | Live state, print progress, layers, temperatures, fans, position, CANVAS slots, storage and alerts. `recent_alerts` keeps error codes with their time, because the printer reports them only once; `slot_warning` tells when another spool is used. Unknown values are `null`. |
 | `capture_camera_image` | JPEG snapshot from the internal camera (`source: "cc2"`) or a configured external camera (`source: "external"`, optional `camera_name`), with optional `save_path`. |
-| `upload_and_print_gcode` | Upload a `.gcode` file over the LAN and optionally start it (`slot` 0–3, `auto_bed_leveling`, `start_immediately`). |
+| `upload_and_print_gcode` | Upload a `.gcode` file over the LAN and optionally start it (`slot` 0–3, `start_immediately`). Refused when the file and the slot hold different materials, unless `allow_material_mismatch` is set. |
+| `prepare_print` | Analyse a model (`.stl`, `.obj`, `.3mf`), recommend settings for a `goal` and `slot`, slice it on the Mac and check the G-code. Accepts `turns`, `settings` overrides within the allowed ranges and `use_ai`. Sends nothing to the printer. |
+| `render_print_preview` | Picture of a model on the bed, or of a `.gcode` file up to a `layer`, from the front, back, left, right or top. |
+| `check_gcode` | Time, weight, temperatures, plate side, bed leveling and problems of a `.gcode` file, and whether it matches a `slot`. |
+| `show_in_app` | Show a file, layer or tab in the open window, or report what it shows. |
 | `control_print_job` | `pause`, `resume`, `stop` or `emergency_stop`. |
 | `set_printer_controls` | Nozzle and bed targets, speed mode, light and fan speeds. |
 | `move_printer_axes` | `home` axes or `move` X/Y/Z by a distance in millimetres. |
 | `manage_canvas_filament` | `refresh`, `load`, `unload`, `edit` or `auto_refill` for the CANVAS unit. |
-| `manage_printer_files` | `list`, `start` or `delete` files stored on the printer. |
-| `run_printer_calibration` | `auto_level`, `vibration`, `pid` or `self_check`. |
-| `configure_printer_connection` | Update and persist printer IP, serial number or access code. |
+| `manage_printer_files` | `list`, `thumbnail`, `start` or `delete` files stored on the printer. |
+| `run_printer_calibration` | `vibration`, `pid` or `self_check`. Heated-bed leveling is refused. |
+| `configure_printer_connection` | Update and persist printer IP, serial number or access code, or `disconnect`. |
+| `manage_cameras` | List, add, change, delete, hide and arrange cameras, and pause or reconnect them. Needs the open app, except `list`. Passwords are entered in the app only. |
+| `get_printer_log` | Last messages between the Mac and the printer. |
+| `send_raw_printer_command` | Send a printer method by number. Starting a print and bed leveling are refused. |
