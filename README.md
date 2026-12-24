@@ -41,7 +41,7 @@ The **Print** (Yazdır) tab takes a `.stl`, `.obj`, `.3mf` (one object) or `.gco
 
 ### Test Print
 
-**Test print** (Test baskısı) in the Status tab checks the printer with one click and no confirmation, so the bed must be empty. The app slices a small part (base, two towers, a 45° overhang and a bridge, about 15 minutes in PLA) for the filament in the slot, turns the light on, enlarges the camera, uploads and starts. It can be cancelled until the start command is sent. While it prints, the card says what to look for in each step and keeps a camera picture of it. The app does not judge the print; you do. The pictures are kept until the card is closed or the app quits.
+**Test print** (Test baskısı) in the Status tab checks the printer with one click and no confirmation, so the bed must be empty. The app slices a small part (base, two towers, a 45° overhang and a bridge, about 15 minutes in PLA) for the CANVAS slot chosen above the button (the active one unless you pick another), turns the light on, enlarges the camera, uploads and starts. It can be cancelled until the start command is sent. While it prints, the card says what to look for in each step and keeps a camera picture of it. The app does not judge the print; you do. The pictures are kept until the card is closed or the app quits.
 
 Heated-bed leveling never runs for a print: the option stays off and every `BED_MESH_CALIBRATE` line is commented out.
 

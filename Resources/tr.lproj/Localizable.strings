@@ -151,6 +151,7 @@
 "Filament does not leave the head, it may be clogged" = "Filament kafadan çıkmıyor, kafa tıkalı olabilir";
 "Filament does not leave the head, the spool may be tangled" = "Filament kafadan çıkmıyor, makara dolanmış olabilir";
 "Filament does not leave the head, the spool may be tangled or the head clogged" = "Filament kafadan çıkmıyor, makara dolanmış veya kafa tıkalı olabilir";
+"Filament for the test print" = "Test baskısının filamenti";
 "Filament sensor in the head does not work" = "Kafadaki filament sensörü çalışmıyor";
 "File could not be copied" = "Dosya kopyalanamadı";
 "File could not be deleted" = "Dosya silinemedi";

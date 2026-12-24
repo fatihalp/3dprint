@@ -88,12 +88,14 @@ struct Metric: View {
 struct SlotPicker: View {
     let status: PrinterStatus
     let selection: Int?
+    var requiresFilament = false
     let onSelect: (Int) -> Void
 
     var body: some View {
         HStack(spacing: Spacing.xs) {
             ForEach(PrinterLimits.canvasSlots, id: \.self) { index in
                 let slot = status.slot(index)
+                let isDisabled = requiresFilament && slot?.isEmpty != false
                 Button { onSelect(index) } label: {
                     VStack(spacing: Spacing.xs) {
                         Circle()
@@ -111,6 +113,8 @@ struct SlotPicker: View {
                     .contentShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .disabled(isDisabled)
+                .opacity(isDisabled ? 0.5 : 1)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Slot A\(index + 1), \(slot?.displayName ?? String(localized: "Unknown material"))")
                 .accessibilityAddTraits(selection == index ? [.isButton, .isSelected] : .isButton)

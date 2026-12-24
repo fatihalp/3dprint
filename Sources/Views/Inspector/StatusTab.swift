@@ -3,24 +3,26 @@ import SwiftUI
 struct StatusTab: View {
     @ObservedObject var printer: PrinterViewModel
     @ObservedObject var test: TestPrintViewModel
-    let slot: Int
     @Binding var selectedTab: InspectorTab
 
     private var status: PrinterStatus { printer.status }
+    private var isReady: Bool { printer.isConnected && !printer.hasActiveJob }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
             if test.isShown { TestPrintCard(test: test) }
             if printer.hasActiveJob {
                 activeJob
-            } else if printer.isConnected {
+            } else if isReady {
                 ready
             }
             TemperatureStrip(status: status).card()
             FanCard(printer: printer)
-            VStack(alignment: .leading, spacing: Spacing.sm) {
-                SectionHeader("Filament")
-                SlotPicker(status: status, selection: status.activeTrayID) { _ in selectedTab = .filament }
+            if !isReady {
+                VStack(alignment: .leading, spacing: Spacing.sm) {
+                    SectionHeader("Filament")
+                    SlotPicker(status: status, selection: status.activeTrayID) { _ in selectedTab = .filament }
+                }
             }
             LightToggleRow(printer: printer).card()
         }
@@ -58,11 +60,15 @@ struct StatusTab: View {
             Button { selectedTab = .print } label: { Text("Print a file").frame(maxWidth: .infinity) }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Button { test.start(slot: slot) } label: { Label("Test print", systemImage: "checkmark.seal").frame(maxWidth: .infinity) }
+            Divider()
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                Text("Filament for the test print").font(.callout.weight(.medium))
+                SlotPicker(status: status, selection: test.selectedSlot, requiresFilament: true) { test.choose(slot: $0) }
+                    .disabled(test.isBusy)
+                Button { test.start() } label: { Label("Test print", systemImage: "checkmark.seal").frame(maxWidth: .infinity) }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
-                    .disabled(test.isBusy || printer.startBlocker != nil)
+                    .disabled(test.isBusy || printer.startBlocker != nil || test.selectedSlot == nil)
                 Text(printer.startBlocker ?? String(localized: "Prints a small part with one click, about 15 min in PLA. The bed must be empty and clean."))
                     .font(.caption)
                     .foregroundStyle(.secondary)

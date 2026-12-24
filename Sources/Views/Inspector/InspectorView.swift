@@ -119,7 +119,7 @@ struct InspectorView: View {
     @ViewBuilder
     private var tabContent: some View {
         switch selectedTab {
-        case .status: StatusTab(printer: printer, test: test, slot: job.slot, selectedTab: $selectedTab)
+        case .status: StatusTab(printer: printer, test: test, selectedTab: $selectedTab)
         case .filament: FilamentTab(printer: printer).requiresConnection(printer.isConnected)
         case .controls: ControlsTab(printer: printer).requiresConnection(printer.isConnected)
         case .print: PrintTab(printer: printer, job: job) { selectedTab = .status }

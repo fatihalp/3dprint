@@ -46,6 +46,7 @@ final class TestPrintViewModel: ObservableObject {
     private var layers: [PathLayer] = []
     private var fileName = ""
     private(set) var slot = 0
+    @Published private var chosenSlot: Int?
     private var wasSeenPrinting = false
     @Published private var highestLayer = 0
     private var staleLayer: Int?
@@ -68,11 +69,20 @@ final class TestPrintViewModel: ObservableObject {
         activity == .printing && highestLayer > 0 ? TestPart.Step.allCases.first { !completedSteps.contains($0) } : nil
     }
 
-    func start(slot wanted: Int) {
-        guard !isBusy else { return }
-        reset()
+    var selectedSlot: Int? {
         let status = printer.status
-        slot = ([wanted] + PrinterLimits.canvasSlots).first { status.slot($0)?.isEmpty == false } ?? wanted
+        let preferred = [chosenSlot, status.activeTrayID].compactMap { $0 } + PrinterLimits.canvasSlots
+        return preferred.first { status.slot($0)?.isEmpty == false }
+    }
+
+    func choose(slot: Int) {
+        chosenSlot = slot
+    }
+
+    func start() {
+        guard !isBusy, let selectedSlot else { return }
+        reset()
+        slot = selectedSlot
         let slot = slot, target = printer.settings
         activity = .slicing
         camera.watch()
