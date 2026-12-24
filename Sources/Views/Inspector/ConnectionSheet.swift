@@ -4,79 +4,41 @@ struct ConnectionSheet: View {
     @ObservedObject var printer: PrinterViewModel
     @Environment(\.dismiss) private var dismiss
 
-    private var isBusy: Bool { printer.link == .connecting }
+    private var isBusy: Bool { printer.link == .connecting || printer.isSearching }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
-            SheetHeader(
-                systemImage: printer.isConnected ? "wifi" : "wifi.slash",
-                title: "Printer LAN connection",
-                subtitle: "Elegoo Centauri Carbon 2 · local MQTT (port 1883)",
-                tone: printer.isConnected ? .positive : .warning
-            ) {
-                StatusPill(text: printer.isConnected ? "Connected" : "Offline", tone: printer.isConnected ? .positive : .critical)
-            }
+            SheetHeader(title: String(localized: "Printer connection"), subtitle: String(localized: "These values are on the printer's screen under Settings › Network › LAN Only Mode.")) {}
 
-            Banner(
-                tone: .info,
-                systemImage: "info.circle.fill",
-                title: "Where to find these values",
-                message: "On the printer's touchscreen open Settings → Network → LAN Only Mode to see the IP address, serial number and access code."
-            )
-
-            VStack(alignment: .leading, spacing: Spacing.md) {
-                LabeledField("Printer IP address") {
-                    TextField("192.168.1.50", text: $printer.settings.ip)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(.body, design: .monospaced))
-                }
-                LabeledField("Serial number") {
-                    TextField("Printer serial number", text: $printer.settings.serialNumber)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(.body, design: .monospaced))
-                }
-                LabeledField("LAN access code") {
-                    TextField("Access code from the printer screen", text: $printer.settings.accessCode)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(.body, design: .monospaced))
-                        .onSubmit { printer.connect() }
-                }
+            Form {
+                TextField("IP address", text: $printer.settings.ip, prompt: Text("192.168.1.50"))
+                TextField("Serial number", text: $printer.settings.serialNumber)
+                TextField("Access code", text: $printer.settings.accessCode).onSubmit { printer.connect() }
             }
+            .textFieldStyle(.roundedBorder)
             .controlSize(.large)
 
-            if let message = printer.linkMessage, !message.isEmpty {
-                HStack(spacing: Spacing.xs) {
-                    if isBusy || printer.isSearching {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: printer.isConnected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                    }
-                    Text(message).fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.callout.weight(.medium))
-                .foregroundStyle(printer.isConnected ? Color.green : Color.orange)
-                .accessibilityElement(children: .combine)
+            HStack(spacing: Spacing.xs) {
+                if isBusy { ProgressView().controlSize(.small) }
+                StatusPill(text: printer.linkMessage ?? printer.phase.title, tone: printer.isConnected ? .positive : .warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            Divider()
 
             HStack(spacing: Spacing.sm) {
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
-                if printer.isConnected || isBusy || printer.isSearching {
-                    Button(isBusy || printer.isSearching ? "Cancel" : "Disconnect", role: .destructive) { printer.disconnect() }
-                }
                 Spacer()
-                Button { printer.connect() } label: {
-                    Label(printer.isConnected ? "Reconnect" : "Connect", systemImage: "arrow.right.circle.fill")
+                if printer.isConnected || isBusy {
+                    Button(isBusy ? "Cancel" : "Disconnect") { printer.disconnect() }
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(!printer.settings.isComplete || isBusy)
+                Button(printer.isConnected ? "Reconnect" : "Connect") { printer.connect() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!printer.settings.isComplete || printer.link == .connecting)
             }
             .controlSize(.large)
         }
         .padding(Spacing.lg)
-        .frame(width: 520)
+        .frame(width: 480)
     }
 }
 
@@ -97,29 +59,17 @@ struct MCPConfigPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
-            HStack {
-                Text("MCP server").font(.headline)
-                Spacer()
-                StatusPill(text: "stdio", tone: .info)
-            }
-            Text("Add this to Claude Desktop, Cursor or any MCP-compatible client to monitor prints, capture camera snapshots and print .gcode files.")
-                .font(.caption)
+            Text("Connect to AI").font(.headline)
+            Text("Add this configuration to an app such as Claude to let it watch and control the printer.")
+                .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(configuration)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .padding(Spacing.sm)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Radius.sm))
-            HStack {
-                Spacer()
-                CopyButton(title: "Copy config", text: configuration)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-            }
+            CodeBlock(text: configuration)
+            CopyButton(title: "Copy configuration", text: configuration)
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(Spacing.md)
-        .frame(width: 360)
+        .frame(width: 380)
     }
 }

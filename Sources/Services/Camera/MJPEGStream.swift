@@ -6,19 +6,26 @@ struct JPEGFrameExtractor {
     private static let maximumBufferBytes = 4 * 1024 * 1024
 
     private var buffer = Data()
+    private var searchedBytes = 0
 
     mutating func append(_ chunk: Data) -> [Data] {
         buffer.append(chunk)
         var frames: [Data] = []
         while let start = buffer.range(of: Self.startMarker) {
-            guard let end = buffer.range(of: Self.endMarker, in: start.upperBound..<buffer.endIndex) else {
+            let searchStart = max(start.upperBound, buffer.startIndex + searchedBytes)
+            guard let end = buffer.range(of: Self.endMarker, in: searchStart..<buffer.endIndex) else {
                 buffer.removeSubrange(buffer.startIndex..<start.lowerBound)
+                searchedBytes = max(0, buffer.count - 1)
                 break
             }
             frames.append(Data(buffer[start.lowerBound..<end.upperBound]))
             buffer.removeSubrange(buffer.startIndex..<end.upperBound)
+            searchedBytes = 0
         }
-        if buffer.count > Self.maximumBufferBytes { buffer.removeAll() }
+        if buffer.count > Self.maximumBufferBytes {
+            buffer.removeAll()
+            searchedBytes = 0
+        }
         return frames
     }
 }
@@ -26,7 +33,7 @@ struct JPEGFrameExtractor {
 final class MJPEGStream: @unchecked Sendable {
     private static let curlPath = "/usr/bin/curl"
     private static let connectTimeoutSeconds = "4"
-    private static let firstFrameTimeout: TimeInterval = 6
+    private static let firstFrameTimeout: Duration = .seconds(6)
 
     private let lock = NSLock()
     private var currentProcess: Process?
@@ -37,13 +44,10 @@ final class MJPEGStream: @unchecked Sendable {
         process.executableURL = URL(fileURLWithPath: Self.curlPath)
         process.arguments = ["--noproxy", "*", "--no-buffer", "--fail", "--silent", "--show-error", "--connect-timeout", Self.connectTimeoutSeconds, url.absoluteString]
         let output = Pipe()
-        let errors = Pipe()
         process.standardOutput = output
-        process.standardError = errors
+        process.standardError = FileHandle.nullDevice
 
-        lock.lock()
-        currentProcess = process
-        lock.unlock()
+        lock.withLock { currentProcess = process }
 
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             do {
@@ -58,19 +62,17 @@ final class MJPEGStream: @unchecked Sendable {
                 if chunk.isEmpty { break }
                 extractor.append(chunk).forEach { if isCurrent(process) { onFrame($0) } }
             }
+            if process.isRunning { process.terminate() }
             process.waitUntilExit()
-            let diagnostics = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let message = diagnostics.isEmpty ? "Camera unreachable at \(url.absoluteString) (enable LAN Only Mode on the printer)." : diagnostics
-            finish(process, failure: message, onFailure: onFailure)
+            finish(process, failure: String(localized: "The camera cannot be reached. The printer must be on with LAN Only Mode enabled."), onFailure: onFailure)
         }
     }
 
     func stop() {
-        lock.lock()
-        let process = currentProcess
-        currentProcess = nil
-        lock.unlock()
+        let process = lock.withLock {
+            defer { currentProcess = nil }
+            return currentProcess
+        }
         if let process, process.isRunning { process.terminate() }
     }
 
@@ -83,7 +85,7 @@ final class MJPEGStream: @unchecked Sendable {
             onFailure: { continuation.finish(throwing: CameraError.streamFailed($0)) }
         )
         let timeout = Task {
-            try await Task.sleep(nanoseconds: UInt64(firstFrameTimeout * 1_000_000_000))
+            try await Task.sleep(for: firstFrameTimeout)
             continuation.finish(throwing: CameraError.timedOut(url.absoluteString))
         }
         defer {
@@ -95,16 +97,15 @@ final class MJPEGStream: @unchecked Sendable {
     }
 
     private func isCurrent(_ process: Process) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return currentProcess === process
+        lock.withLock { currentProcess === process }
     }
 
     private func finish(_ process: Process, failure: String, onFailure: @Sendable (String) -> Void) {
-        guard isCurrent(process) else { return }
-        lock.lock()
-        currentProcess = nil
-        lock.unlock()
-        onFailure(failure)
+        let wasCurrent = lock.withLock {
+            guard currentProcess === process else { return false }
+            currentProcess = nil
+            return true
+        }
+        if wasCurrent { onFailure(failure) }
     }
 }

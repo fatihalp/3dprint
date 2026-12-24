@@ -1,10 +1,10 @@
 import SwiftUI
 
 struct SectionHeader<Trailing: View>: View {
-    let title: String
+    let title: LocalizedStringKey
     let trailing: Trailing
 
-    init(_ title: String, @ViewBuilder trailing: () -> Trailing) {
+    init(_ title: LocalizedStringKey, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
         self.trailing = trailing()
     }
@@ -12,9 +12,7 @@ struct SectionHeader<Trailing: View>: View {
     var body: some View {
         HStack {
             Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
+                .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing
@@ -23,7 +21,7 @@ struct SectionHeader<Trailing: View>: View {
 }
 
 extension SectionHeader where Trailing == EmptyView {
-    init(_ title: String) {
+    init(_ title: LocalizedStringKey) {
         self.init(title) { EmptyView() }
     }
 }
@@ -31,21 +29,12 @@ extension SectionHeader where Trailing == EmptyView {
 struct StatusPill: View {
     let text: String
     var tone: Tone = .neutral
-    var systemImage: String?
 
     var body: some View {
-        HStack(spacing: Spacing.xxs) {
-            if let systemImage {
-                Image(systemName: systemImage).imageScale(.small)
-            } else {
-                Circle().fill(tone.color).frame(width: 6, height: 6)
-            }
-            Text(text).font(.caption.weight(.semibold))
+        HStack(spacing: Spacing.xxs + 2) {
+            Circle().fill(tone.color).frame(width: 7, height: 7)
+            Text(text).font(.callout).foregroundStyle(.secondary)
         }
-        .foregroundStyle(tone == .neutral ? Color.secondary : tone.color)
-        .padding(.horizontal, Spacing.xs)
-        .padding(.vertical, Spacing.xxs)
-        .background(tone.color.opacity(0.14), in: Capsule())
         .accessibilityElement(children: .combine)
     }
 }
@@ -55,45 +44,90 @@ struct Banner: View {
     let systemImage: String
     let title: String
     var message: String?
-    var actionTitle: String?
+    var actionTitle: LocalizedStringKey?
     var action: (() -> Void)?
 
     var body: some View {
-        HStack(alignment: .center, spacing: Spacing.sm) {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
             Image(systemName: systemImage)
                 .foregroundStyle(tone.color)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
                 Text(title).font(.callout.weight(.semibold))
                 if let message {
                     Text(message)
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: Spacing.xs)
             if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                Button(actionTitle, action: action).buttonStyle(.bordered).controlSize(.small)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card(tone, padding: Spacing.sm)
+        .card(padding: Spacing.sm)
         .accessibilityElement(children: .contain)
     }
 }
 
+struct Metric: View {
+    let label: LocalizedStringKey
+    let value: String
+    var alignment: HorizontalAlignment = .leading
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: 2) {
+            Text(value).font(.system(.title3, design: .rounded).weight(.medium)).monospacedDigit().lineLimit(1)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct SlotPicker: View {
+    let status: PrinterStatus
+    let selection: Int?
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            ForEach(PrinterLimits.canvasSlots, id: \.self) { index in
+                let slot = status.slot(index)
+                Button { onSelect(index) } label: {
+                    VStack(spacing: Spacing.xs) {
+                        Circle()
+                            .fill(slot.map { $0.isEmpty ? .clear : Color(hex: $0.colorHex) } ?? .clear)
+                            .strokeBorder(Color.white.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: slot?.isEmpty == false ? [] : [3, 3]))
+                            .frame(width: 22, height: 22)
+                        VStack(spacing: 1) {
+                            Text("A\(index + 1)").font(.callout.weight(.medium))
+                            Text(slot?.shortLabel ?? Format.unavailable).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Spacing.sm)
+                    .background(selection == index ? Surface.selection : Surface.card, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Slot A\(index + 1), \(slot?.displayName ?? String(localized: "Unknown material"))")
+                .accessibilityAddTraits(selection == index ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+    }
+}
+
 struct ValueRow: View {
-    let label: String
+    let label: LocalizedStringKey
     let value: String
 
     var body: some View {
         HStack {
             Text(label).foregroundStyle(.secondary)
             Spacer()
-            Text(value).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+            Text(value).monospacedDigit().textSelection(.enabled)
         }
         .font(.callout)
         .accessibilityElement(children: .combine)
@@ -101,8 +135,8 @@ struct ValueRow: View {
 }
 
 struct ToggleRow: View {
-    let title: String
-    var subtitle: String?
+    let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey?
     let value: Bool?
     let onChange: @MainActor @Sendable (Bool) -> Void
 
@@ -130,10 +164,10 @@ struct ToggleRow: View {
 }
 
 struct LabeledField<Content: View>: View {
-    let title: String
+    let title: LocalizedStringKey
     @ViewBuilder var content: Content
 
-    init(_ title: String, @ViewBuilder content: () -> Content) {
+    init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) {
         self.title = title
         self.content = content()
     }
@@ -148,7 +182,7 @@ struct LabeledField<Content: View>: View {
 
 struct IconButton: View {
     let systemImage: String
-    let label: String
+    let label: LocalizedStringKey
     var isDisabled = false
     let action: () -> Void
     @State private var isHovering = false
@@ -158,7 +192,7 @@ struct IconButton: View {
             Image(systemName: systemImage)
                 .font(.callout.weight(.medium))
                 .frame(width: 28, height: 28)
-                .background(isHovering && !isDisabled ? Color.white.opacity(0.14) : .clear, in: Circle())
+                .background(isHovering && !isDisabled ? Surface.control : .clear, in: Circle())
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -171,7 +205,7 @@ struct IconButton: View {
 }
 
 struct CopyButton: View {
-    let title: String
+    let title: LocalizedStringKey
     let text: String
     @State private var didCopy = false
 
@@ -191,26 +225,72 @@ struct CopyButton: View {
 }
 
 struct SheetHeader<Accessory: View>: View {
-    let systemImage: String
     let title: String
-    let subtitle: String
-    var tone: Tone = .info
+    var subtitle: String?
     @ViewBuilder var accessory: Accessory
 
     var body: some View {
-        HStack(spacing: Spacing.sm) {
-            Image(systemName: systemImage)
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(tone.color)
-                .frame(width: 44, height: 44)
-                .background(tone.color.opacity(0.14), in: RoundedRectangle(cornerRadius: Radius.md))
-                .accessibilityHidden(true)
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.sm) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.title3.weight(.semibold))
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                Text(title).font(.title2.weight(.semibold))
+                if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.secondary) }
             }
             Spacer()
             accessory
         }
+    }
+}
+
+struct CodeBlock: View {
+    let text: String
+    var tint = Color.primary.opacity(0.85)
+
+    var body: some View {
+        Text(text)
+            .font(.system(.caption, design: .monospaced))
+            .foregroundStyle(tint)
+            .textSelection(.enabled)
+            .padding(Spacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Surface.canvas, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+    }
+}
+
+struct SegmentBar<Value: Hashable>: View {
+    struct Segment: Identifiable {
+        let value: Value
+        let title: String
+        var detail: String?
+        var id: Value { value }
+    }
+
+    let label: LocalizedStringKey
+    let segments: [Segment]
+    let selection: Value
+    let onSelect: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(segments) { segment in
+                let isSelected = segment.value == selection
+                Button { if !isSelected { onSelect(segment.value) } } label: {
+                    VStack(spacing: 1) {
+                        Text(segment.title).font(.callout.weight(isSelected ? .semibold : .regular))
+                        if let detail = segment.detail { Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(isSelected ? Color.white.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: Radius.sm - 2, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
     }
 }

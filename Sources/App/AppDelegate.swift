@@ -5,19 +5,31 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private var menuBar: MenuBarController?
-    private let printer = PrinterViewModel()
+    private let client: CC2Client
+    private let printer: PrinterViewModel
+    private let host: AppHost
+    private let bridge: PrinterBridge
     private let camera: CameraViewModel
-    private let upload: UploadViewModel
+    private let job: PrintJobViewModel
+    private let test: TestPrintViewModel
+    private let navigation = Navigation()
 
     override init() {
-        let printer = printer
+        let client = CC2Client()
+        let printer = PrinterViewModel(client: client)
+        self.client = client
+        self.printer = printer
         camera = CameraViewModel(printerHost: { printer.settings.ip })
-        upload = UploadViewModel(printer: printer)
+        job = PrintJobViewModel(printer: printer)
+        test = TestPrintViewModel(printer: printer, camera: camera)
+        host = AppHost(printer: printer, camera: camera, job: job, navigation: navigation)
+        bridge = PrinterBridge(sharing: client, host: host)
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.mainMenu = MainMenu.make()
 
         let window = NSWindow(
@@ -32,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 880, height: 540)
-        window.contentView = NSHostingView(rootView: ContentView(camera: camera, printer: printer, upload: upload))
+        window.contentView = NSHostingView(rootView: ContentView(camera: camera, printer: printer, job: job, test: test, navigation: navigation))
         window.center()
         window.setFrameAutosaveName("3DPrintMainWindow")
         window.makeKeyAndOrderFront(nil)
@@ -41,8 +53,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         printer.onConnected = { [weak camera] in camera?.printerDidConnect() }
         camera.start()
         printer.start()
+        host.showWindow = { [weak window] in window?.orderFrontRegardless() }
+        MCPSocket.serve(with: bridge)
         menuBar = MenuBarController(printer: printer) { [weak self] in self?.showMainWindow() }
         NSApp.activate()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        job.open(url)
+        navigation.selectedTab = .print
+        showMainWindow()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -52,7 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         camera.stop()
-        upload.stop()
+        job.stop()
+        test.cancel()
         printer.stop()
     }
 
@@ -71,25 +93,25 @@ enum MainMenu {
     static func make() -> NSMenu {
         let main = NSMenu()
         main.addItem(submenu(title: "3D Print", items: [
-            item("About 3D Print", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item(String(localized: "About 3D Print"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             .separator(),
-            item("Hide 3D Print", #selector(NSApplication.hide(_:)), key: "h"),
-            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), key: "h", modifiers: [.command, .option]),
+            item(String(localized: "Hide 3D Print"), #selector(NSApplication.hide(_:)), key: "h"),
+            item(String(localized: "Hide Others"), #selector(NSApplication.hideOtherApplications(_:)), key: "h", modifiers: [.command, .option]),
             .separator(),
-            item("Quit 3D Print", #selector(NSApplication.terminate(_:)), key: "q")
+            item(String(localized: "Quit 3D Print"), #selector(NSApplication.terminate(_:)), key: "q")
         ]))
-        main.addItem(submenu(title: "Edit", items: [
-            item("Undo", Selector(("undo:")), key: "z"),
-            item("Redo", Selector(("redo:")), key: "z", modifiers: [.command, .shift]),
+        main.addItem(submenu(title: String(localized: "Edit"), items: [
+            item(String(localized: "Undo"), Selector(("undo:")), key: "z"),
+            item(String(localized: "Redo"), Selector(("redo:")), key: "z", modifiers: [.command, .shift]),
             .separator(),
-            item("Cut", #selector(NSText.cut(_:)), key: "x"),
-            item("Copy", #selector(NSText.copy(_:)), key: "c"),
-            item("Paste", #selector(NSText.paste(_:)), key: "v"),
-            item("Select All", #selector(NSText.selectAll(_:)), key: "a")
+            item(String(localized: "Cut"), #selector(NSText.cut(_:)), key: "x"),
+            item(String(localized: "Copy"), #selector(NSText.copy(_:)), key: "c"),
+            item(String(localized: "Paste"), #selector(NSText.paste(_:)), key: "v"),
+            item(String(localized: "Select All"), #selector(NSText.selectAll(_:)), key: "a")
         ]))
-        main.addItem(submenu(title: "Window", items: [
-            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), key: "m"),
-            item("Close", #selector(NSWindow.performClose(_:)), key: "w")
+        main.addItem(submenu(title: String(localized: "Window"), items: [
+            item(String(localized: "Minimize"), #selector(NSWindow.performMiniaturize(_:)), key: "m"),
+            item(String(localized: "Close"), #selector(NSWindow.performClose(_:)), key: "w")
         ]))
         return main
     }

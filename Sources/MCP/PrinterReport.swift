@@ -15,6 +15,7 @@ enum PrinterReport {
             "printer_ip": printerIP,
             "connected": isConnected,
             "has_live_telemetry": live,
+            "status_complete": live && status.hasSnapshot,
             "state": (isConnected ? status.phase.label : PrinterPhase.offline.label).lowercased(),
             "has_active_job": live && status.hasActiveJob,
             "progress_percent": value(status.progress),
@@ -47,7 +48,9 @@ enum PrinterReport {
                 "total_bytes": value(status.diskTotalBytes),
                 "free_bytes": value(status.diskFreeBytes)
             ],
-            "exceptions": live ? status.exceptions : null,
+            "pause_reason": value(status.pauseReason),
+            "exceptions": live ? status.alerts : null,
+            "exception_details": live ? status.alerts.map { "\($0): \(PrinterAlert.describe($0))" } : null,
             "last_update_iso8601": live ? (lastUpdate.map { ISO8601DateFormatter().string(from: $0) } ?? null) : null
         ]
         if let note, !note.isEmpty { report["connection_note"] = note }
@@ -86,7 +89,8 @@ enum PrinterReport {
             "filament_type": text(slot.filamentType),
             "material": text(slot.material),
             "color_hex": text(slot.colorHex),
-            "active": slot.isActive
+            "active": slot.isActive,
+            "empty": slot.isEmpty
         ]
         if let minimum = slot.minTemperature { entry["min_temp_c"] = minimum }
         if let maximum = slot.maxTemperature { entry["max_temp_c"] = maximum }

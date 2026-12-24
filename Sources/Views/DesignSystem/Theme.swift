@@ -10,9 +10,17 @@ enum Spacing {
 }
 
 enum Radius {
-    static let sm: CGFloat = 8
-    static let md: CGFloat = 12
-    static let lg: CGFloat = 16
+    static let sm: CGFloat = 10
+    static let md: CGFloat = 14
+    static let lg: CGFloat = 20
+}
+
+enum Surface {
+    static let canvas = Color(white: 0.085)
+    static let panel = Color(white: 0.125)
+    static let card = Color.white.opacity(0.055)
+    static let control = Color.white.opacity(0.08)
+    static let selection = Color.accentColor.opacity(0.24)
 }
 
 enum Tone {
@@ -22,18 +30,10 @@ enum Tone {
         switch self {
         case .neutral: return .secondary
         case .info: return .accentColor
-        case .positive: return .green
-        case .warning: return .orange
-        case .critical: return .red
+        case .positive: return Color(red: 0.44, green: 0.78, blue: 0.53)
+        case .warning: return Color(red: 0.95, green: 0.70, blue: 0.38)
+        case .critical: return Color(red: 0.96, green: 0.50, blue: 0.47)
         }
-    }
-
-    var surface: Color {
-        self == .neutral ? Color.primary.opacity(0.05) : color.opacity(0.10)
-    }
-
-    var outline: Color {
-        self == .neutral ? Color.primary.opacity(0.10) : color.opacity(0.25)
     }
 }
 
@@ -41,7 +41,7 @@ extension PrinterPhase {
     var tone: Tone {
         switch self {
         case .offline: return .critical
-        case .connecting, .completed, .busy: return .info
+        case .connecting, .unknown, .completed, .busy: return .info
         case .idle, .printing: return .positive
         case .pausing, .paused: return .warning
         }
@@ -82,16 +82,16 @@ enum Pasteboard {
 }
 
 extension View {
-    func card(_ tone: Tone = .neutral, padding: CGFloat = Spacing.md) -> some View {
+    func card(padding: CGFloat = Spacing.md) -> some View {
         self
             .padding(padding)
-            .background(tone.surface, in: RoundedRectangle(cornerRadius: Radius.md))
-            .overlay(RoundedRectangle(cornerRadius: Radius.md).strokeBorder(tone.outline, lineWidth: 1))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Surface.card, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
     }
 
     func requiresConnection(_ isConnected: Bool) -> some View {
         self
             .disabled(!isConnected)
-            .opacity(isConnected ? 1 : 0.45)
+            .opacity(isConnected ? 1 : 0.4)
     }
 }

@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 final class CameraViewModel: ObservableObject {
-    static let refreshIntervals: [Double] = [0.5, 1, 2, 5]
+    static let refreshIntervals: [Double] = [0.5, 1, 2, 5, 10]
     private static let toastDuration: Duration = .seconds(2.8)
 
     @Published private(set) var cameras: [CameraProfile]
@@ -12,7 +12,7 @@ final class CameraViewModel: ObservableObject {
     @Published private(set) var isPaused = false
     @Published private(set) var toast: String?
     @Published private var preferences: [UUID: CameraTilePreference]
-    @Published var refreshInterval = 1.0
+    @Published var refreshInterval = 2.0
     @Published var fillsFrame = false
     @Published var isManagerPresented = false
 
@@ -35,19 +35,25 @@ final class CameraViewModel: ObservableObject {
         cameras.first { $0.id == selectedID } ?? cameras.first
     }
 
-    /// Cameras that currently deliver a picture, in wall order.
     var wall: [CameraProfile] {
         cameras.filter { !isHidden($0.id) && feed(for: $0.id).hasPicture }
     }
 
-    /// Cameras that are hidden, still connecting or unavailable.
     var offWall: [CameraProfile] {
         cameras.filter { isHidden($0.id) || !feed(for: $0.id).hasPicture }
     }
 
-    /// The enlarged camera, or nil when the whole wall is shown.
     var focusedCamera: CameraProfile? {
         wall.first { $0.id == focusedID }
+    }
+
+    var watchedCamera: CameraProfile? {
+        focusedCamera ?? wall.first { $0.id == selectedID } ?? wall.first
+    }
+
+    func watch() {
+        if isPaused { start() }
+        if let watchedCamera, wall.count > 1 { focus(watchedCamera.id) }
     }
 
     var hasMixedSizes: Bool { Set(wall.map { size(of: $0.id) }).count > 1 }
@@ -61,8 +67,6 @@ final class CameraViewModel: ObservableObject {
 
     func size(of id: UUID) -> CameraTileSize { preferences[id]?.size ?? .medium }
     func isHidden(_ id: UUID) -> Bool { preferences[id]?.isHidden ?? false }
-
-    // MARK: Feeds
 
     func start() {
         isPaused = false
@@ -90,8 +94,6 @@ final class CameraViewModel: ObservableObject {
         }
     }
 
-    // MARK: Wall layout
-
     func setSize(_ size: CameraTileSize, for id: UUID) {
         updatePreference(id) { $0.size = size }
     }
@@ -106,8 +108,12 @@ final class CameraViewModel: ObservableObject {
             if focusedID == id { focusedID = nil }
             feed(for: id).stop()
         } else {
-            feed(for: id).start()
+            resume(id)
         }
+    }
+
+    private func resume(_ id: UUID) {
+        if isPaused { feed(for: id).pause() } else { feed(for: id).start() }
     }
 
     func focus(_ id: UUID?) {
@@ -125,8 +131,6 @@ final class CameraViewModel: ObservableObject {
         repository.save(cameras)
     }
 
-    // MARK: Profiles
-
     func save(_ profile: CameraProfile) {
         if let index = cameras.firstIndex(where: { $0.id == profile.id }) {
             cameras[index] = profile
@@ -137,9 +141,8 @@ final class CameraViewModel: ObservableObject {
         selectedID = profile.id
         repository.saveSelectedID(profile.id)
         updatePreference(profile.id) { $0.isHidden = false }
-        let feed = feed(for: profile.id)
-        feed.update(profile)
-        feed.start()
+        feed(for: profile.id).update(profile)
+        resume(profile.id)
     }
 
     func delete(_ id: UUID) {
@@ -169,9 +172,9 @@ final class CameraViewModel: ObservableObject {
         let url = downloads.appendingPathComponent("printer_cam_\(name)_\(Format.fileStamp(Date())).jpg")
         do {
             try data.write(to: url)
-            showToast("\(camera.name) saved to Downloads")
+            showToast(String(localized: "Picture of \(camera.name) saved to Downloads"))
         } catch {
-            showToast("Save failed: \(error.localizedDescription)")
+            showToast(String(localized: "Could not be saved: \(error.localizedDescription)"))
         }
     }
 
@@ -179,7 +182,7 @@ final class CameraViewModel: ObservableObject {
         CameraFeed(
             profile: profile,
             printerHost: printerHost,
-            refreshInterval: { [weak self] in self?.refreshInterval ?? 1 },
+            refreshInterval: { [weak self] in self?.refreshInterval ?? 2 },
             onPhaseChange: { [weak self] in self?.objectWillChange.send() }
         )
     }

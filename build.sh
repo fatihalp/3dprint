@@ -2,7 +2,7 @@
 set -euo pipefail
 
 DIR="$(cd "$(dirname "$0")" && pwd)"
-BUILD_DIR="$DIR/build"
+BUILD_DIR="${BUILD_DIR:-$DIR/build}"
 APP_NAME="3D Print"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
 CONTENTS="$APP_DIR/Contents"
@@ -20,6 +20,8 @@ if [[ -f "$DIR/assets/AppIcon.icns" ]]; then
     cp "$DIR/assets/AppIcon.icns" "$RESOURCES/AppIcon.icns"
 fi
 
+cp -R "$DIR/Resources/"*.lproj "$RESOURCES/"
+
 cat > "$CONTENTS/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,12 +31,18 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
     <string>3D Print</string>
     <key>CFBundleDisplayName</key>
     <string>3D Print</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>tr</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>tr</string>
+    </array>
     <key>CFBundleIdentifier</key>
     <string>com.visiosoft.3dprint</string>
     <key>CFBundleVersion</key>
-    <string>1.9</string>
+    <string>2.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.9</string>
+    <string>2.0</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleExecutable</key>
@@ -43,6 +51,24 @@ cat > "$CONTENTS/Info.plist" <<'EOF'
     <string>APPL</string>
     <key>LSMinimumSystemVersion</key>
     <string>27.0</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>3D model or G-code</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>stl</string>
+                <string>obj</string>
+                <string>3mf</string>
+                <string>gcode</string>
+            </array>
+        </dict>
+    </array>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>

@@ -2,7 +2,7 @@ import AppKit
 
 if CommandLine.arguments.contains("--mcp") {
     Task {
-        await MCPServer().run()
+        await MCPServer(bridge: PrinterBridge(), prefersApp: !PrinterSettingsStore.hasEnvironmentOverrides).run()
         exit(0)
     }
     dispatchMain()

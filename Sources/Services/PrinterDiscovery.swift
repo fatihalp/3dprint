@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 
-/// Finds a printer's current LAN address by its serial number, using the CC2 UDP discovery broadcast.
 enum PrinterDiscovery {
     private static let port: UInt16 = 52700
     private static let probe = Data(#"{"id":0,"method":7000}"#.utf8)
@@ -27,7 +26,6 @@ enum PrinterDiscovery {
         var timeout = timeval(tv_sec: 0, tv_usec: 200_000)
         setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
 
-        // UDP is lossy, so the probe is repeated before giving up.
         for _ in 0..<probeCount {
             broadcastAddresses().forEach { sendProbe(to: $0, from: descriptor) }
             let deadline = Date().addingTimeInterval(replyWindow)
@@ -75,7 +73,6 @@ enum PrinterDiscovery {
         return (Data(buffer.prefix(count)), address)
     }
 
-    /// One directed broadcast address per active interface, so Wi-Fi and Ethernet are both searched.
     private static func broadcastAddresses() -> [in_addr] {
         var interfaces: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&interfaces) == 0, let first = interfaces else { return [] }

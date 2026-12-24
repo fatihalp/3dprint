@@ -4,10 +4,8 @@ enum Format {
     static let unavailable = "—"
 
     static func duration(_ seconds: Int) -> String {
-        guard seconds > 0 else { return "0m" }
-        let hours = seconds / 3600
-        let minutes = seconds % 3600 / 60
-        return hours > 0 ? "\(hours)h \(minutes)m" : "\(minutes)m"
+        let hours = seconds / 3600, minutes = seconds % 3600 / 60
+        return hours > 0 ? String(localized: "\(hours) h \(minutes) min") : String(localized: "\(minutes) min")
     }
 
     static func bytes(_ count: Int64) -> String {
@@ -35,7 +33,7 @@ enum Format {
     }
 
     static func percent(_ value: Int?) -> String {
-        value.map { "\($0)%" } ?? unavailable
+        value?.formatted(.percent) ?? unavailable
     }
 
     static func layers(current: Int?, total: Int?) -> String {
@@ -46,7 +44,7 @@ enum Format {
 
     static func remaining(_ seconds: Int?) -> String {
         guard let seconds, seconds > 0 else { return unavailable }
-        return "~\(duration(seconds)) left"
+        return String(localized: "\(duration(seconds)) left")
     }
 
     static func estimatedFinish(afterSeconds seconds: Int?, from now: Date = Date()) -> String {
@@ -56,7 +54,7 @@ enum Format {
 
     static func storage(free: Int64?, total: Int64?) -> String {
         guard let free, let total, total > 0 else { return unavailable }
-        return "\(bytes(free)) free / \(bytes(total))"
+        return "\(bytes(free)) / \(bytes(total))"
     }
 
     private static func verbatim(_ date: Date, _ format: Date.FormatString) -> String {

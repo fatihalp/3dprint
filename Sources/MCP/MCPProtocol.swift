@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct MCPToolError: Error {
     let message: String
@@ -18,7 +19,7 @@ enum MCPToolResult {
         case .image(let data, let caption):
             return [
                 "content": [
-                    ["type": "image", "data": data.base64EncodedString(), "mimeType": "image/jpeg"],
+                    ["type": "image", "data": data.base64EncodedString(), "mimeType": data.first == 0x89 ? "image/png" : "image/jpeg"],
                     ["type": "text", "text": caption]
                 ],
                 "isError": false
@@ -31,19 +32,21 @@ struct MCPArguments {
     let values: JSONObject
 
     func string(_ key: String) -> String? { values[key] as? String }
+    func nonEmptyString(_ key: String) -> String? { values.nonEmptyString(key) }
     func int(_ key: String) -> Int? { values[key] as? Int }
     func double(_ key: String) -> Double? { (values[key] as? NSNumber)?.doubleValue }
     func bool(_ key: String) -> Bool? { values[key] as? Bool }
 
     func requiredString(_ key: String) throws -> String {
-        guard let value = string(key), !value.isEmpty else { throw MCPToolError(message: "Missing required argument: \(key)") }
+        try required(nonEmptyString(key), key)
+    }
+
+    func required<Value>(_ value: Value?, _ key: String) throws -> Value {
+        guard let value else { throw MCPToolError(message: "Missing required argument '\(key)'.") }
         return value
     }
 
-    func requiredDouble(_ key: String) throws -> Double {
-        guard let value = double(key) else { throw MCPToolError(message: "Missing required argument '\(key)'.") }
-        return value
-    }
+    func requiredSlot() throws -> Int { try required(slot(), "slot") }
 
     func requiredChoice<Choice: RawRepresentable & CaseIterable>(_ type: Choice.Type, _ key: String) throws -> Choice where Choice.RawValue == String {
         let raw = try requiredString(key)
@@ -55,11 +58,8 @@ struct MCPArguments {
         return try Self.choice(type, raw, key: key)
     }
 
-    func slot(_ key: String = "slot", required: Bool = false) throws -> Int? {
-        guard let value = int(key) else {
-            if required { throw MCPToolError(message: "Specify \(key) 0..3 (A1..A4).") }
-            return nil
-        }
+    func slot() throws -> Int? {
+        guard let value = int("slot") else { return nil }
         guard PrinterLimits.canvasSlots.contains(value) else { throw MCPToolError(message: "Slot must be 0..3 (A1..A4), got \(value).") }
         return value
     }
@@ -77,6 +77,7 @@ struct MCPTool {
     let name: String
     let description: String
     let inputSchema: JSONObject
+    var isIndependent = false
     let handler: (MCPArguments) async throws -> MCPToolResult
 
     var definition: JSONObject {
@@ -123,7 +124,7 @@ enum Schema {
     }
 }
 
-final class MCPServer {
+final class MCPServer: @unchecked Sendable {
     private enum ErrorCode {
         static let parse = -32700
         static let invalidRequest = -32600
@@ -131,20 +132,52 @@ final class MCPServer {
     }
 
     private static let defaultProtocolVersion = "2024-11-05"
-    private static let instructions = "MCP server for the Elegoo Centauri Carbon 2: live telemetry (null when unknown), 4-slot CANVAS filament management, motion, calibration, file transfer, G-code upload and camera capture."
+    private static let instructions = """
+    Everything the 3D Print app does with the Elegoo Centauri Carbon 2. To print a model: prepare_print recommends settings and slices it, \
+    render_print_preview shows the result, check_gcode checks it against a CANVAS slot, and upload_and_print_gcode sends and starts it. \
+    Ask the user before anything that moves, heats, starts or stops the printer. Then watch get_printer_status: recent_alerts keeps \
+    error codes the printer reports only once, and slot_warning tells when another spool is used. Unknown values are null. \
+    While the app is open, its printer connection is used.
+    """
+    private static let handoverInterval: Duration = .seconds(5)
 
-    private let bridge = PrinterBridge()
+    private let bridge: PrinterBridge
+    private let input: FileHandle
+    private let output: FileHandle
     private let tools: [MCPTool]
+    private let prefersApp: Bool
+    private let writing = NSLock()
+    private let localCalls = OSAllocatedUnfairLock(initialState: 0)
 
-    init() {
+    init(bridge: PrinterBridge, input: FileHandle = .standardInput, output: FileHandle = .standardOutput, prefersApp: Bool = false) {
+        self.bridge = bridge
+        self.input = input
+        self.output = output
+        self.prefersApp = prefersApp
         tools = MCPTools.make(bridge: bridge)
     }
 
     func run() async {
-        for await line in Self.stdinLines() {
-            await handle(line)
+        let handover = prefersApp ? Task { await releaseWhenAppOpens() } : nil
+        await withDiscardingTaskGroup { group in
+            for await line in Self.lines(from: input) {
+                if isIndependent(line) { group.addTask { await self.handle(line) } } else { await handle(line) }
+            }
         }
-        bridge.shutdown()
+        handover?.cancel()
+        bridge.release()
+    }
+
+    private func releaseWhenAppOpens() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: Self.handoverInterval)
+            if bridge.isConnected, localCalls.withLock({ $0 == 0 }), MCPSocket.isAppRunning { bridge.release() }
+        }
+    }
+
+    private func isIndependent(_ line: Data) -> Bool {
+        let name = JSON.object(from: line)?.object("params")?.string("name")
+        return tools.contains { $0.name == name && $0.isIndependent }
     }
 
     private func handle(_ line: Data) async {
@@ -168,7 +201,22 @@ final class MCPServer {
             respond(to: id, with: ["tools": tools.map(\.definition)])
         case "tools/call":
             guard let id else { return }
+            if prefersApp {
+                switch await MCPSocket.forward(line) {
+                case .answered(let answer):
+                    write(answer)
+                    return
+                case .interrupted:
+                    let message = "The 3D Print app closed before it answered. Check get_printer_status before trying again."
+                    write(success(id: id, result: MCPToolResult.failure(message).payload))
+                    return
+                case .appClosed:
+                    break
+                }
+            }
+            localCalls.withLock { $0 += 1 }
             write(success(id: id, result: await callTool(params).payload))
+            localCalls.withLock { $0 -= 1 }
         case "notifications/initialized", "notifications/cancelled":
             break
         default:
@@ -214,15 +262,19 @@ final class MCPServer {
     private func write(_ object: JSONObject) {
         guard var data = JSONSerialization.isValidJSONObject(object) ? JSON.data(object) : nil else { return }
         data.append(UInt8(ascii: "\n"))
-        FileHandle.standardOutput.write(data)
+        write(data)
     }
 
-    private static func stdinLines() -> AsyncStream<Data> {
+    private func write(_ data: Data) {
+        writing.withLock { try? output.write(contentsOf: data) }
+    }
+
+    private static func lines(from input: FileHandle) -> AsyncStream<Data> {
         AsyncStream { continuation in
             Thread.detachNewThread {
                 var buffer = Data()
                 while true {
-                    let chunk = FileHandle.standardInput.availableData
+                    let chunk = input.availableData
                     if chunk.isEmpty { break }
                     buffer.append(chunk)
                     while let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {

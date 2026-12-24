@@ -27,9 +27,15 @@ enum MachineStatus: Int {
     }
 }
 
+enum PrintingStage {
+    static let pausing = 2501
+    static let paused: Set<Int> = [2502, 2505]
+}
+
 enum PrinterPhase: Equatable {
     case offline
     case connecting
+    case unknown
     case idle
     case printing
     case pausing
@@ -41,6 +47,7 @@ enum PrinterPhase: Equatable {
         switch self {
         case .offline: return "Offline"
         case .connecting: return "Connecting…"
+        case .unknown: return "Unknown"
         case .idle: return "Idle"
         case .printing: return "Printing"
         case .pausing: return "Pausing"
@@ -48,6 +55,11 @@ enum PrinterPhase: Equatable {
         case .completed: return "Completed"
         case .busy(let name): return name
         }
+    }
+
+    var title: String {
+        if self == .idle { return String(localized: "Ready") }
+        return String(localized: String.LocalizationValue(label))
     }
 
     var isPaused: Bool { self == .paused }
@@ -58,11 +70,11 @@ enum SlotState {
 
     var label: String {
         switch self {
-        case .loaded: return "Loaded"
-        case .error: return "Error"
-        case .preloaded: return "Preloaded"
-        case .empty: return "Empty"
-        case .standby: return "Standby"
+        case .loaded: return String(localized: "Loaded")
+        case .error: return String(localized: "Error")
+        case .preloaded: return String(localized: "Ready")
+        case .empty: return String(localized: "Empty")
+        case .standby: return String(localized: "Waiting")
         }
     }
 }
@@ -89,15 +101,15 @@ struct FilamentSlot: Identifiable, Equatable {
     }
 
     var shortLabel: String {
-        if isEmpty { return "Empty" }
+        if isEmpty { return String(localized: "Empty") }
         let label = filamentType.isEmpty ? material : filamentType
-        return label.isEmpty ? "—" : label
+        return label.isEmpty ? Format.unavailable : label
     }
 
     var displayName: String {
-        if isEmpty { return "Empty" }
+        if isEmpty { return String(localized: "Empty") }
         if !material.isEmpty { return material }
-        return filamentType.isEmpty ? "Unknown" : filamentType
+        return filamentType.isEmpty ? String(localized: "Unknown material") : filamentType
     }
 
     var editableProfile: FilamentProfile {
@@ -154,24 +166,24 @@ struct PrinterStatus: Equatable {
         var x: Double?
         var y: Double?
         var z: Double?
-
-        var isKnown: Bool { x != nil && y != nil && z != nil }
     }
 
     struct FanSpeeds: Equatable {
         var model: Int?
         var aux: Int?
         var chassis: Int?
-
-        var isKnown: Bool { model != nil && aux != nil && chassis != nil }
     }
 
+    private static let resumedAfterSeconds = 5
+
     var hasTelemetry = false
+    private(set) var hasSnapshot = false
     var printerName: String?
     var modelName: String?
     var firmwareVersion: String?
     var state: String?
     var machineStatus: MachineStatus?
+    var subStatus: Int?
     var progress: Int?
     var filename: String?
     var currentLayer: Int?
@@ -188,12 +200,16 @@ struct PrinterStatus: Equatable {
     var fans = FanSpeeds()
     var isLightOn: Bool?
     var autoRefill: Bool?
-    var exceptions: [Int] = []
+    var exceptions: [Int] { Set(statusExceptions).union(reportedExceptions).sorted() }
     var slots: [FilamentSlot] = []
     var activeTrayID: Int?
     var diskTotalBytes: Int64?
     var diskFreeBytes: Int64?
-    private var jobID = ""
+    private(set) var alerts: [Int] = []
+    private var elapsedAtAlert: Int?
+    private(set) var jobID = ""
+    private var statusExceptions: [Int] = []
+    private var reportedExceptions: [Int] = []
 
     var normalizedState: String {
         (state ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -209,14 +225,21 @@ struct PrinterStatus: Equatable {
         }
         if let machineStatus {
             switch machineStatus {
-            case .idle: return .idle
-            case .printing: return .printing
+            case .idle: return hasSnapshot ? .idle : .unknown
+            case .printing:
+                if let subStatus, PrintingStage.paused.contains(subStatus) { return .paused }
+                return subStatus == PrintingStage.pausing ? .pausing : .printing
             default: return .busy(machineStatus.label)
             }
         }
         if normalizedState == "printing" { return .printing }
         if !normalizedState.isEmpty { return .busy(normalizedState.capitalized) }
-        return .idle
+        return .unknown
+    }
+
+    func feedingWarning(expected slot: Int) -> String? {
+        guard hasActiveJob, currentLayer ?? 0 > 0, let activeTrayID, activeTrayID >= 0, activeTrayID != slot else { return nil }
+        return String(localized: "A\(slot + 1) was chosen, but the printer feeds from A\(activeTrayID + 1).")
     }
 
     var hasActiveJob: Bool {
@@ -228,14 +251,45 @@ struct PrinterStatus: Equatable {
 
     var isPrinting: Bool { phase == .printing }
 
-    var speedLabel: String? { speedModeCode.map(SpeedMode.label(forCode:)) }
-
-    var slotsByID: [Int: FilamentSlot] {
-        Dictionary(slots.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+    var pauseReason: String? {
+        guard phase == .paused || phase == .pausing else { return nil }
+        return alerts.isEmpty ? String(localized: "The printer gave no reason.") : alertText
     }
 
-    mutating func apply(_ payload: JSONObject) {
+    var alertText: String { alerts.map { "\(PrinterAlert.describe($0)) (\($0))." }.joined(separator: "\n") }
+
+    static func hasPrintedOn(from before: Int, to now: Int) -> Bool { now > before + resumedAfterSeconds }
+
+    mutating func restoreAlerts(_ codes: [Int]) {
+        alerts = codes
+        elapsedAtAlert = elapsedSeconds
+    }
+
+    var startBlocker: String? {
+        if let code = exceptions.first(where: PrinterAlert.isBlocking) { return String(localized: "The printer reports an error: \(PrinterAlert.describe(code)) (\(String(code)))") }
+        guard hasSnapshot else { return String(localized: "The full printer status has not arrived yet.") }
+        switch phase {
+        case .idle, .completed: return hasActiveJob ? String(localized: "The printer has a job in progress.") : nil
+        default: return String(localized: "The printer is not ready (\(phase.title)).")
+        }
+    }
+
+    var speedLabel: String? { speedModeCode.map(SpeedMode.label(forCode:)) }
+
+    func slot(_ id: Int) -> FilamentSlot? { slots.first { $0.id == id } }
+
+    mutating func apply(_ payload: JSONObject, isSnapshot: Bool = false) {
+        let previousJob = jobID
         hasTelemetry = true
+        defer {
+            if !exceptions.isEmpty {
+                restoreAlerts(exceptions)
+            } else if phase == .idle || !previousJob.isEmpty && jobID != previousJob
+                || phase == .printing && Self.hasPrintedOn(from: elapsedAtAlert ?? 0, to: elapsedSeconds ?? 0) {
+                alerts = []
+            }
+        }
+        if isSnapshot { hasSnapshot = true }
         applyAttributes(payload)
         applyStorage(payload)
         applyMachine(payload)
@@ -243,6 +297,9 @@ struct PrinterStatus: Equatable {
         if let job = payload.object("print_status") { applyJob(job) }
         applySensors(payload)
         applyCanvas(payload)
+        if let report = payload.object("exception") {
+            reportedExceptions = (report.object("exception_code") ?? [:]).keys.compactMap(Int.init)
+        }
     }
 
     private mutating func applyAttributes(_ payload: JSONObject) {
@@ -252,6 +309,7 @@ struct PrinterStatus: Equatable {
     }
 
     private mutating func applyStorage(_ payload: JSONObject) {
+        guard payload["file_list"] == nil else { return }
         if let total = (payload.firstValue(forKeys: ["total", "total_size", "capacity"]) as? NSNumber)?.int64Value {
             diskTotalBytes = total
         }
@@ -263,7 +321,8 @@ struct PrinterStatus: Equatable {
     private mutating func applyMachine(_ payload: JSONObject) {
         if let progress = payload.int("progress") { self.progress = progress }
         if let code = payload.int("status") { machineStatus = MachineStatus(rawValue: code) }
-        if let exceptions = payload["exception_status"] as? [Int] { self.exceptions = exceptions }
+        if let code = payload.int("sub_status") { subStatus = code }
+        if let codes = payload["exception_status"] as? [Int] { statusExceptions = codes }
     }
 
     private mutating func applyJob(_ job: JSONObject) {
@@ -306,7 +365,10 @@ struct PrinterStatus: Equatable {
     private mutating func applyCanvas(_ payload: JSONObject) {
         guard let canvas = payload.object("canvas_info") ?? (payload["canvas_list"] != nil ? payload : nil) else { return }
         if let refill = canvas.bool("auto_refill") { autoRefill = refill }
-        if let active = canvas.int("active_tray_id") { activeTrayID = active }
+        if let active = canvas.int("active_tray_id") {
+            activeTrayID = active
+            for index in slots.indices { slots[index].isActive = slots[index].id == active }
+        }
         guard let trays = canvas.objects("canvas_list")?.first?.objects("tray_list") else { return }
         slots = trays
             .compactMap { tray in tray.int("tray_id").map { FilamentSlot(id: $0, tray: tray, activeTrayID: activeTrayID) } }

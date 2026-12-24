@@ -12,29 +12,43 @@ struct ProcessFailure: LocalizedError {
 
 private final class ProcessHandle: @unchecked Sendable {
     let process = Process()
+    private let lock = NSLock()
+    private var isCancelled = false
 
-    func terminate() {
-        if process.isRunning { process.terminate() }
+    func launch() throws {
+        try lock.withLock {
+            guard !isCancelled else { throw CancellationError() }
+            try process.run()
+        }
+    }
+
+    func cancel() {
+        lock.withLock {
+            isCancelled = true
+            if process.isRunning { process.terminate() }
+        }
     }
 }
 
 enum ProcessRunner {
-    static func run(_ executable: String, arguments: [String], input: Data? = nil) async throws -> Data {
+    static func run(_ executable: String, arguments: [String], input: Data? = nil, directory: URL? = nil, allowsEmptyOutput: Bool = false) async throws -> Data {
         let handle = ProcessHandle()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    continuation.resume(with: Result { try execute(handle.process, executable: executable, arguments: arguments, input: input) })
+                    continuation.resume(with: Result { try execute(handle, executable: executable, arguments: arguments, input: input, directory: directory, allowsEmptyOutput: allowsEmptyOutput) })
                 }
             }
         } onCancel: {
-            handle.terminate()
+            handle.cancel()
         }
     }
 
-    private static func execute(_ process: Process, executable: String, arguments: [String], input: Data?) throws -> Data {
+    private static func execute(_ handle: ProcessHandle, executable: String, arguments: [String], input: Data?, directory: URL?, allowsEmptyOutput: Bool) throws -> Data {
+        let process = handle.process
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        if let directory { process.currentDirectoryURL = directory }
         let stdin = Pipe()
         let stdout = Pipe()
         let stderr = Pipe()
@@ -42,8 +56,11 @@ enum ProcessRunner {
         process.standardOutput = stdout
         process.standardError = stderr
 
-        try process.run()
-        if let input { stdin.fileHandleForWriting.write(input) }
+        try handle.launch()
+        if let input {
+            _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
+        }
         try? stdin.fileHandleForWriting.close()
 
         let diagnostics = DiagnosticsReader(stderr.fileHandleForReading)
@@ -51,9 +68,9 @@ enum ProcessRunner {
         let errorText = diagnostics.finish()
         process.waitUntilExit()
 
-        guard process.terminationStatus == 0, !output.isEmpty else {
+        guard process.terminationStatus == 0, allowsEmptyOutput || !output.isEmpty else {
             let name = URL(fileURLWithPath: executable).lastPathComponent
-            throw ProcessFailure(toolName: name, status: process.terminationStatus, diagnostics: errorText)
+            throw ProcessFailure(toolName: name, status: process.terminationStatus, diagnostics: errorText.isEmpty ? String(decoding: output.prefix(500), as: UTF8.self) : errorText)
         }
         return output
     }

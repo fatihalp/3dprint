@@ -3,7 +3,6 @@ import SwiftUI
 struct CameraPane: View {
     @ObservedObject var camera: CameraViewModel
 
-    /// Keeps tiles clear of the window's traffic-light buttons.
     private static let titlebarInset: CGFloat = 32
 
     var body: some View {
@@ -17,9 +16,8 @@ struct CameraPane: View {
         }
         .padding(.top, Self.titlebarInset)
         .padding([.horizontal, .bottom], Spacing.xs)
-        .background(Color.black)
+        .background(Surface.canvas)
         .overlay(alignment: .top) { toast.padding(.top, Self.titlebarInset + Spacing.sm) }
-        .environment(\.colorScheme, .dark)
     }
 
     @ViewBuilder
@@ -29,7 +27,7 @@ struct CameraPane: View {
                 .font(.caption.weight(.medium))
                 .padding(.horizontal, Spacing.sm)
                 .padding(.vertical, Spacing.xs)
-                .background(.ultraThinMaterial, in: Capsule())
+                .glassEffect(in: Capsule())
                 .transition(.opacity)
         }
     }
@@ -57,26 +55,26 @@ struct CameraPane: View {
                     .keyboardShortcut(.cancelAction)
                     .help("Show all cameras (Esc)")
             } else if camera.hasMixedSizes {
-                IconButton(systemImage: "square.grid.2x2", label: "Make all cameras the same size") { camera.equalizeSizes() }
+                IconButton(systemImage: "square.grid.2x2", label: "Make cameras the same size") { camera.equalizeSizes() }
             }
             if camera.cameras.contains(where: { $0.brand != .cc2Internal }) { refreshMenu }
-            IconButton(systemImage: camera.isPaused ? "play.fill" : "pause.fill", label: camera.isPaused ? "Resume all cameras" : "Pause all cameras") {
+            IconButton(systemImage: camera.isPaused ? "play.fill" : "pause.fill", label: camera.isPaused ? "Resume cameras" : "Pause cameras") {
                 camera.togglePause()
             }
-            IconButton(systemImage: "arrow.clockwise", label: "Reconnect all cameras") { camera.start() }
+            IconButton(systemImage: "arrow.clockwise", label: "Reconnect cameras") { camera.start() }
             IconButton(
                 systemImage: camera.fillsFrame ? "rectangle.arrowtriangle.2.inward" : "rectangle.arrowtriangle.2.outward",
-                label: camera.fillsFrame ? "Show whole picture" : "Crop pictures to fill tiles"
+                label: camera.fillsFrame ? "Show the whole picture" : "Fill the frame"
             ) { withAnimation(.easeInOut(duration: 0.2)) { camera.fillsFrame.toggle() } }
-            IconButton(systemImage: "slider.horizontal.3", label: "Manage cameras") { camera.isManagerPresented = true }
+            IconButton(systemImage: "slider.horizontal.3", label: "Cameras") { camera.isManagerPresented = true }
         }
         .fixedSize()
     }
 
     private var refreshMenu: some View {
         Menu {
-            Picker("Refresh Rate", selection: $camera.refreshInterval) {
-                ForEach(CameraViewModel.refreshIntervals, id: \.self) { Text("Every \($0.formatted()) s").tag($0) }
+            Picker("Refresh interval", selection: $camera.refreshInterval) {
+                ForEach(CameraViewModel.refreshIntervals, id: \.self) { Text("Every \($0.formatted()) seconds").tag($0) }
             }
             .pickerStyle(.inline)
         } label: {
@@ -90,7 +88,6 @@ struct CameraPane: View {
     }
 }
 
-/// A camera without a picture on the wall: hidden, connecting, offline or waiting for a password.
 private struct OffWallChip: View {
     @ObservedObject var camera: CameraViewModel
     let profile: CameraProfile
@@ -116,11 +113,11 @@ private struct OffWallChip: View {
             .lineLimit(1)
             .padding(.horizontal, Spacing.sm)
             .padding(.vertical, Spacing.xxs + 1)
-            .background(Color.white.opacity(0.1), in: Capsule())
+            .background(Surface.control, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(isHidden ? "Show \(profile.name)" : "Show details")
+        .help(isHidden ? "Show camera \(profile.name)" : "Details")
         .onChange(of: isHidden) { isShowingDetails = false }
         .popover(isPresented: $isShowingDetails, arrowEdge: .top) {
             CameraIssue(camera: camera, profile: profile, feed: feed).padding(Spacing.md).frame(width: 340)
@@ -139,7 +136,7 @@ private struct CameraIssue: View {
             Text(profile.name).font(.headline)
             switch feed.phase {
             case .needsPassword:
-                Text("\(profile.trimmedHost) needs the password for \(profile.effectiveUsername).")
+                Text("\(profile.trimmedHost) needs the password of user \(profile.effectiveUsername).")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 SecureField("Camera password", text: $password).textFieldStyle(.roundedBorder).onSubmit(signIn)
@@ -150,7 +147,7 @@ private struct CameraIssue: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Retrying automatically.").font(.caption).foregroundStyle(.secondary)
+                Text("Retries automatically.").font(.caption).foregroundStyle(.secondary)
                 actions { Button("Try now") { camera.retry(profile.id) }.buttonStyle(.borderedProminent) }
             case .connecting, .live, .reconnecting, .paused:
                 Text(feed.phase.label).font(.callout).foregroundStyle(.secondary)
@@ -180,7 +177,7 @@ private struct CameraEmptyState: View {
 
     var body: some View {
         if visible.isEmpty {
-            message("All cameras are hidden", detail: "Select a camera below to show it.", systemImage: "eye.slash")
+            message("All cameras are hidden", detail: "Choose one below to show it.", systemImage: "eye.slash")
         } else if visible.contains(where: { camera.feed(for: $0.id).phase == .connecting }) {
             ZStack {
                 SkeletonBlock(cornerRadius: Radius.sm).opacity(0.5)
@@ -190,13 +187,13 @@ private struct CameraEmptyState: View {
             CameraIssue(camera: camera, profile: only, feed: camera.feed(for: only.id))
                 .padding(Spacing.lg)
                 .frame(width: 420)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.lg))
+                .background(Surface.card, in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
         } else {
-            message("No camera is available", detail: "Select a camera below to see what went wrong.", systemImage: "video.slash")
+            message("No picture", detail: "Choose a camera below to see why.", systemImage: "video.slash")
         }
     }
 
-    private func message(_ title: String, detail: String?, systemImage: String) -> some View {
+    private func message(_ title: LocalizedStringKey, detail: LocalizedStringKey?, systemImage: String) -> some View {
         VStack(spacing: Spacing.sm) {
             Image(systemName: systemImage).font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
             Text(title).font(.headline)

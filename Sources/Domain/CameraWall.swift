@@ -3,7 +3,6 @@ import Foundation
 enum CameraTileSize: String, Codable, CaseIterable {
     case small, medium, large
 
-    /// Edge length in grid cells. Powers of two pack together without gaps.
     var span: Int {
         switch self {
         case .small: return 1
@@ -12,7 +11,13 @@ enum CameraTileSize: String, Codable, CaseIterable {
         }
     }
 
-    var label: String { rawValue.capitalized }
+    var label: String {
+        switch self {
+        case .small: return String(localized: "Small")
+        case .medium: return String(localized: "Medium")
+        case .large: return String(localized: "Large")
+        }
+    }
 
     var larger: CameraTileSize? {
         switch self {
@@ -36,7 +41,6 @@ struct CameraTilePreference: Codable, Equatable {
     var isHidden = false
 }
 
-/// Packs square spans into the column count that makes the tiles as large as the container allows.
 struct CameraWallGrid: Equatable {
     struct Cell: Equatable {
         let column: Int

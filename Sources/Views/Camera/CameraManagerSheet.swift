@@ -64,16 +64,14 @@ struct CameraManagerSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            SheetHeader(systemImage: "video.fill", title: "Camera manager", subtitle: "Hikvision, Dahua, CC2 internal and custom RTSP") {
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).controlSize(.large)
+            SheetHeader(title: String(localized: "Cameras")) {
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            Divider()
             HStack(alignment: .top, spacing: Spacing.lg) {
                 cameraList.frame(width: 220)
-                Divider()
-                form
+                form.card()
             }
-            .frame(height: 400)
+            .frame(height: 420)
         }
         .padding(Spacing.lg)
         .frame(width: 740)
@@ -82,11 +80,6 @@ struct CameraManagerSheet: View {
 
     private var cameraList: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            SectionHeader("Cameras") {
-                Button { draft = CameraDraft() } label: { Label("Add", systemImage: "plus") }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-            }
             ScrollView {
                 VStack(spacing: Spacing.xxs) {
                     ForEach(camera.cameras) { profile in
@@ -94,11 +87,11 @@ struct CameraManagerSheet: View {
                         Button { draft = CameraDraft(profile) } label: {
                             HStack(spacing: Spacing.xs) {
                                 Circle()
-                                    .fill(camera.feed(for: profile.id).hasPicture ? Color.green : Color.secondary.opacity(0.35))
+                                    .fill(camera.feed(for: profile.id).hasPicture ? Tone.positive.color : Color.secondary.opacity(0.35))
                                     .frame(width: 8, height: 8)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(profile.name).font(.callout.weight(.semibold)).lineLimit(1)
-                                    Text(profile.brand == .cc2Internal ? profile.brand.rawValue : "\(profile.brand.rawValue) · \(profile.ip.isEmpty ? Format.unavailable : profile.ip)")
+                                    Text(profile.brand == .cc2Internal ? profile.brand.title : "\(profile.brand.title) · \(profile.ip.isEmpty ? Format.unavailable : profile.ip)")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
@@ -107,8 +100,7 @@ struct CameraManagerSheet: View {
                             }
                             .padding(.horizontal, Spacing.sm)
                             .padding(.vertical, Spacing.xs)
-                            .background(isEditing ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: Radius.sm))
-                            .overlay(RoundedRectangle(cornerRadius: Radius.sm).strokeBorder(isEditing ? Color.accentColor.opacity(0.7) : .clear, lineWidth: 1))
+                            .background(isEditing ? Surface.selection : .clear, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                             .contentShape(RoundedRectangle(cornerRadius: Radius.sm))
                         }
                         .buttonStyle(.plain)
@@ -116,16 +108,17 @@ struct CameraManagerSheet: View {
                     }
                 }
             }
+            Button { draft = CameraDraft() } label: { Label("Add camera", systemImage: "plus") }.buttonStyle(.bordered)
         }
     }
 
     private var form: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            Text(draft.id == nil ? "Add camera" : "Edit camera").font(.headline)
+            Text(draft.id == nil ? "New camera" : "Camera settings").font(.headline)
 
-            LabeledField("Camera brand") {
-                Picker("Camera brand", selection: $draft.brand) {
-                    ForEach(CameraBrand.allCases) { Text($0.rawValue).tag($0) }
+            LabeledField("Type") {
+                Picker("Type", selection: $draft.brand) {
+                    ForEach(CameraBrand.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -133,16 +126,16 @@ struct CameraManagerSheet: View {
             }
 
             HStack(spacing: Spacing.sm) {
-                LabeledField("Name") { TextField("e.g. Bed cam", text: $draft.name).textFieldStyle(.roundedBorder) }
+                LabeledField("Name") { TextField("Bed camera", text: $draft.name).textFieldStyle(.roundedBorder) }
                 if draft.brand != .customRTSP {
-                    LabeledField(draft.brand == .cc2Internal ? "Printer IP (blank = same as printer)" : "Camera IP address") {
+                    LabeledField(draft.brand == .cc2Internal ? "IP (printer's own if empty)" : "IP address") {
                         TextField("192.168.1.200", text: $draft.ip).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
                     }
                 }
             }
 
             if draft.brand == .customRTSP {
-                LabeledField("RTSP URL") {
+                LabeledField("RTSP address") {
                     TextField("rtsp://user:pass@192.168.1.200:554/stream", text: $draft.customURL)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
@@ -163,7 +156,7 @@ struct CameraManagerSheet: View {
                     }
                 }
                 Spacer()
-                Button(draft.id == nil ? "Add camera" : "Save camera") {
+                Button(draft.id == nil ? "Add" : "Save") {
                     let profile = draft.profile
                     camera.save(profile)
                     draft = CameraDraft(profile)
@@ -180,11 +173,11 @@ struct CameraManagerSheet: View {
     private var credentialFields: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             HStack(spacing: Spacing.sm) {
-                LabeledField("Username") { TextField("admin", text: $draft.username).textFieldStyle(.roundedBorder) }
+                LabeledField("User name") { TextField("admin", text: $draft.username).textFieldStyle(.roundedBorder) }
                 LabeledField("Password") { SecureField("Camera password", text: $draft.password).textFieldStyle(.roundedBorder) }
             }
             HStack(spacing: Spacing.sm) {
-                LabeledField("RTSP port") { TextField("554", text: $draft.port).textFieldStyle(.roundedBorder).frame(width: 90) }
+                LabeledField("Port") { TextField("554", text: $draft.port).textFieldStyle(.roundedBorder).frame(width: 90) }
                 LabeledField(draft.brand == .hikvision ? "Channel (101 main, 102 sub)" : "Channel") {
                     TextField("1", text: $draft.channel).textFieldStyle(.roundedBorder).frame(width: 110)
                 }
@@ -201,26 +194,23 @@ struct CameraManagerSheet: View {
                 }
                 Spacer()
             }
+            Text("Pictures always come from the main stream at the highest resolution the camera offers.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
     private var urlPreview: some View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
             HStack {
-                Text("Generated stream URL").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                Text("Stream address").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
-                CopyButton(title: "Copy URL", text: generatedURL)
+                CopyButton(title: "Copy", text: generatedURL)
                     .buttonStyle(.plain)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(Color.accentColor)
             }
-            Text(generatedURL)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .lineLimit(2)
-                .padding(Spacing.xs)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Radius.sm))
+            CodeBlock(text: generatedURL)
         }
     }
 }

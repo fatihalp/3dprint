@@ -18,10 +18,10 @@ struct CommandRecord: Identifiable, Equatable {
 
     var badgeText: String {
         switch outcome {
-        case .pending: return "PENDING"
-        case .succeeded(let latency): return "OK · \(latency)ms"
-        case .failed(let code, _, let latency): return "ERR \(code) · \(latency)ms"
-        case .timedOut: return "TIMEOUT"
+        case .pending: return String(localized: "Waiting")
+        case .succeeded(let latency): return String(localized: "OK · \(latency) ms")
+        case .failed(let code, _, let latency): return String(localized: "Error \(String(code)) · \(latency) ms")
+        case .timedOut: return String(localized: "No answer")
         }
     }
 }
@@ -41,14 +41,13 @@ final class CommandConsole: ObservableObject {
         Self.trim(&records, limit: Self.recordLimit)
     }
 
-    func finish(_ id: Int, with response: RPCResponse) -> Int {
-        guard let index = records.firstIndex(where: { $0.id == id }) else { return 0 }
+    func finish(_ id: Int, with response: RPCResponse) {
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
         let latency = max(1, Int(Date().timeIntervalSince(records[index].sentAt) * 1000))
         records[index].responseJSON = response.prettyJSON
         records[index].outcome = response.isSuccess
             ? .succeeded(latencyMs: latency)
             : .failed(code: response.errorCode, message: response.message, latencyMs: latency)
-        return latency
     }
 
     func markTimedOut(_ id: Int) {

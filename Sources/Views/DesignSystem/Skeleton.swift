@@ -7,7 +7,7 @@ struct ShimmerOverlay: View {
     var body: some View {
         if !reduceMotion {
             GeometryReader { proxy in
-                LinearGradient(colors: [.clear, .white.opacity(0.3), .clear], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [.clear, .white.opacity(0.10), .clear], startPoint: .leading, endPoint: .trailing)
                     .frame(width: proxy.size.width * 0.6)
                     .offset(x: isSweeping ? proxy.size.width : -proxy.size.width * 0.6)
             }
@@ -40,7 +40,7 @@ struct SkeletonBlock: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius)
-            .fill(Color.primary.opacity(0.08))
+            .fill(Surface.card)
             .overlay { ShimmerOverlay().clipShape(RoundedRectangle(cornerRadius: cornerRadius)) }
             .accessibilityHidden(true)
     }

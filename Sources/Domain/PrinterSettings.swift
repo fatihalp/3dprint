@@ -17,10 +17,6 @@ struct PrinterSettings: Equatable {
         let settings = trimmed
         return !settings.ip.isEmpty && !settings.serialNumber.isEmpty && !settings.accessCode.isEmpty
     }
-
-    var missingFieldsMessage: String? {
-        isComplete ? nil : "Enter the printer IP address, serial number and LAN access code."
-    }
 }
 
 enum PrinterSettingsStore {
@@ -34,6 +30,11 @@ enum PrinterSettingsStore {
         static let ip = "PRINTER_IP"
         static let serialNumber = "PRINTER_SN"
         static let accessCode = "PRINTER_ACCESS_CODE"
+    }
+
+    static var hasEnvironmentOverrides: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return [EnvironmentKey.ip, EnvironmentKey.serialNumber, EnvironmentKey.accessCode].contains { environment[$0] != nil }
     }
 
     static func load(environment: [String: String] = [:]) -> PrinterSettings {
@@ -52,7 +53,6 @@ enum PrinterSettingsStore {
         defaults.set(settings.accessCode, forKey: Key.accessCode)
     }
 
-    /// Stores a rediscovered address without touching credentials, which may come from the environment.
     static func updateIP(_ ip: String, forSerialNumber serialNumber: String) {
         let defaults = UserDefaults.standard
         guard defaults.string(forKey: Key.serialNumber) == serialNumber else { return }

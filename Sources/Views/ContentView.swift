@@ -1,15 +1,28 @@
 import SwiftUI
 
+@MainActor
+final class Navigation: ObservableObject {
+    @Published var selectedTab = InspectorTab.status
+}
+
 struct ContentView: View {
     @ObservedObject var camera: CameraViewModel
     @ObservedObject var printer: PrinterViewModel
-    @ObservedObject var upload: UploadViewModel
+    @ObservedObject var job: PrintJobViewModel
+    let test: TestPrintViewModel
+    @ObservedObject var navigation: Navigation
 
     var body: some View {
         HSplitView {
-            CameraPane(camera: camera)
+            Group {
+                if navigation.selectedTab == .print && job.hasFile {
+                    PreviewPane(job: job, slotColor: printer.status.slot(job.slot)?.colorHex ?? "")
+                } else {
+                    CameraPane(camera: camera)
+                }
+            }
                 .frame(minWidth: 520, idealWidth: 780, maxWidth: .infinity, maxHeight: .infinity)
-            InspectorView(printer: printer, upload: upload)
+            InspectorView(printer: printer, job: job, test: test, selectedTab: $navigation.selectedTab)
                 .frame(minWidth: 360, idealWidth: 380, maxWidth: 440, maxHeight: .infinity)
         }
         .ignoresSafeArea(.all, edges: .top)

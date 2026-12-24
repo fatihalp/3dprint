@@ -2,83 +2,76 @@ import AppKit
 import SwiftUI
 
 enum InspectorTab: String, CaseIterable, Identifiable {
-    case status = "Status"
-    case filament = "Filament"
-    case controls = "Controls"
-    case upload = "Upload"
+    case status, print, filament, controls
 
     var id: String { rawValue }
-}
 
-struct VisualEffectBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .sidebar
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
+    var title: String {
+        switch self {
+        case .status: return String(localized: "Status")
+        case .print: return String(localized: "Print")
+        case .filament: return String(localized: "Filament")
+        case .controls: return String(localized: "Controls")
+        }
     }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 struct InspectorView: View {
     @ObservedObject var printer: PrinterViewModel
-    @ObservedObject var upload: UploadViewModel
-    @State private var selectedTab = InspectorTab.status
+    @ObservedObject var job: PrintJobViewModel
+    let test: TestPrintViewModel
+    @Binding var selectedTab: InspectorTab
+    @State private var isShowingMCP = false
 
     var body: some View {
-        ZStack {
-            VisualEffectBackground()
-            VStack(spacing: 0) {
-                header
-                Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Spacing.lg) {
-                        banners
-                        tabContent.skeleton(printer.isAwaitingTelemetry)
-                    }
-                    .padding(Spacing.md)
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: Spacing.lg) {
+                    banners
+                    tabContent.skeleton(printer.isAwaitingTelemetry && selectedTab != .print)
                 }
-                .scrollIndicators(.hidden)
-                Divider()
-                InspectorFooter(printer: printer)
+                .padding(Spacing.md)
             }
+            .scrollIndicators(.never)
         }
+        .background(Surface.panel)
+        .overlay(alignment: .bottom) { feedback }
+        .animation(.smooth(duration: 0.25), value: printer.feedback)
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: Spacing.sm) {
-            HStack {
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
-                    Text(printer.displayName).font(.title3.weight(.semibold))
-                    HStack(spacing: Spacing.xs) {
-                        StatusPill(text: printer.phase.label, tone: printer.phase.tone)
-                        Text(printer.status.modelName ?? "Elegoo Centauri Carbon 2")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(printer.displayName).font(.title2.weight(.semibold))
+                    StatusPill(text: printer.phase.title, tone: printer.phase.tone)
                 }
                 Spacer()
-                Button { printer.sheet = .connection } label: {
-                    Image(systemName: printer.isConnected ? "wifi" : "wifi.slash")
-                        .foregroundStyle(printer.isConnected ? Color.green : Color.secondary)
-                        .frame(width: 32, height: 32)
-                        .background(Color.primary.opacity(0.06), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Printer LAN connection")
-                .accessibilityLabel("Printer LAN connection")
+                IconButton(systemImage: printer.isConnected ? "wifi" : "wifi.slash", label: "Printer connection") { printer.sheet = .connection }
+                moreMenu
             }
-            Picker("Section", selection: $selectedTab) {
-                ForEach(InspectorTab.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            SegmentBar(label: "Section", segments: InspectorTab.allCases.map { .init(value: $0, title: $0.title) }, selection: selectedTab) { selectedTab = $0 }
         }
         .padding(.horizontal, Spacing.md)
         .padding(.top, Spacing.md)
-        .padding(.bottom, Spacing.sm)
+        .padding(.bottom, Spacing.xs)
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button("Console", systemImage: "terminal") { printer.sheet = .console }
+            Button("MCP configuration", systemImage: "point.3.connected.trianglepath.dotted") { isShowingMCP = true }
+            Button("Open ElegooSlicer", systemImage: "square.stack.3d.up") { printer.openSlicer() }
+        } label: {
+            Image(systemName: "ellipsis").font(.callout.weight(.medium)).frame(width: 28, height: 28).contentShape(Circle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .help("Other")
+        .accessibilityLabel("Other")
+        .popover(isPresented: $isShowingMCP, arrowEdge: .bottom) { MCPConfigPopover() }
     }
 
     @ViewBuilder
@@ -87,84 +80,49 @@ struct InspectorView: View {
             Banner(
                 tone: .warning,
                 systemImage: "wifi.slash",
-                title: "Printer offline",
-                message: printer.linkMessage ?? "Connect over LAN to monitor and control the printer.",
+                title: String(localized: "Printer not connected"),
+                message: printer.linkMessage ?? String(localized: "Connect to the printer to watch and print."),
                 actionTitle: "Connect"
             ) { printer.sheet = .connection }
         }
         if let rejection = printer.registration.rejectionMessage {
-            Banner(
-                tone: .critical,
-                systemImage: "exclamationmark.octagon.fill",
-                title: "Control session rejected",
-                message: rejection,
-                actionTitle: "Console"
-            ) { printer.sheet = .console }
+            Banner(tone: .critical, systemImage: "exclamationmark.circle.fill", title: String(localized: "The printer rejects commands"), message: rejection)
         }
-        if !printer.status.exceptions.isEmpty {
-            Banner(
-                tone: .critical,
-                systemImage: "exclamationmark.triangle.fill",
-                title: "Printer alert",
-                message: "Codes: " + printer.status.exceptions.map(String.init).joined(separator: ", ")
-            )
+        if let reason = printer.status.pauseReason {
+            Banner(tone: printer.status.alerts.isEmpty ? .warning : .critical, systemImage: "pause.circle.fill", title: String(localized: "Print paused"), message: reason)
+        } else if !printer.status.alerts.isEmpty {
+            Banner(tone: .critical, systemImage: "exclamationmark.triangle.fill", title: String(localized: "Printer alert"), message: printer.status.alertText)
         }
+        if let warning = job.slotWarning {
+            Banner(tone: .warning, systemImage: "exclamationmark.triangle.fill", title: String(localized: "Different slot"), message: warning)
+        }
+    }
+
+    @ViewBuilder
+    private var feedback: some View {
         if let feedback = printer.feedback {
-            Banner(
-                tone: feedback.isError ? .warning : .positive,
-                systemImage: feedback.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill",
-                title: feedback.text,
-                actionTitle: "Details"
-            ) { printer.sheet = .console }
-            .transition(.opacity)
+            Button { printer.sheet = .console } label: {
+                Label(feedback.text, systemImage: feedback.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(feedback.isError ? Tone.warning.color : .primary)
+                    .font(.callout)
+                    .padding(.horizontal, Spacing.md)
+                    .padding(.vertical, Spacing.sm)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+            .padding(Spacing.md)
+            .help("Show details in the console")
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 
     @ViewBuilder
     private var tabContent: some View {
         switch selectedTab {
-        case .status: StatusTab(printer: printer, selectedTab: $selectedTab)
+        case .status: StatusTab(printer: printer, test: test, slot: job.slot, selectedTab: $selectedTab)
         case .filament: FilamentTab(printer: printer).requiresConnection(printer.isConnected)
         case .controls: ControlsTab(printer: printer).requiresConnection(printer.isConnected)
-        case .upload: UploadTab(printer: printer, upload: upload).requiresConnection(printer.isConnected)
+        case .print: PrintTab(printer: printer, job: job) { selectedTab = .status }
         }
-    }
-}
-
-private struct InspectorFooter: View {
-    @ObservedObject var printer: PrinterViewModel
-    @State private var isShowingMCP = false
-
-    var body: some View {
-        HStack(spacing: Spacing.sm) {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(syncLabel(at: context.date))
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            footerButton("Console", help: "Open the RPC and MQTT inspector") { printer.sheet = .console }
-            footerButton("MCP", help: "MCP server configuration for AI assistants") { isShowingMCP.toggle() }
-                .popover(isPresented: $isShowingMCP, arrowEdge: .top) { MCPConfigPopover() }
-            footerButton("ElegooSlicer", help: "Open ElegooSlicer") { printer.openSlicer() }
-        }
-        .padding(.horizontal, Spacing.md)
-        .padding(.vertical, Spacing.xs)
-    }
-
-    private func footerButton(_ title: String, help: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.plain)
-            .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
-            .help(help)
-    }
-
-    private func syncLabel(at date: Date) -> String {
-        guard printer.isConnected else { return "LAN disconnected" }
-        guard let lastUpdate = printer.lastStatusAt else { return "LAN connected" }
-        let seconds = max(0, Int(date.timeIntervalSince(lastUpdate)))
-        return seconds < 60 ? "LAN · \(seconds)s ago" : "LAN · \(seconds / 60)m ago"
     }
 }

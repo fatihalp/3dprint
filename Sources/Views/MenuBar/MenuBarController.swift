@@ -47,30 +47,35 @@ final class MenuBarController: NSObject {
     private func refreshButton() {
         guard let button = statusItem.button else { return }
         let phase = printer.phase
-        let status = printer.status
-
-        let symbol: String
-        var title = ""
-        switch phase {
-        case .offline:
-            symbol = "cube.transparent"
-        case .paused:
-            symbol = "pause.circle.fill"
-            title = " Paused" + (status.progress.map { " \($0)%" } ?? "")
-        case .printing, .pausing:
-            symbol = "cube.fill"
-            let parts = [status.progress.map { "\($0)%" }, status.remainingSeconds.flatMap { $0 > 0 ? Format.duration($0) : nil }].compactMap { $0 }
-            title = " " + (parts.isEmpty ? phase.label : parts.joined(separator: " · "))
-        case .connecting:
-            symbol = "cube"
-        default:
-            symbol = "cube"
-            title = " " + phase.label
-        }
-
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "3D Print")
+        let title = title(for: phase, status: printer.status)
+        button.image = NSImage(systemSymbolName: symbol(for: phase), accessibilityDescription: "3D Print")
         button.image?.isTemplate = true
-        button.title = title
-        button.toolTip = "\(printer.displayName) · \(phase.label)"
+        button.title = title.isEmpty ? "" : " " + title
+        button.toolTip = "\(printer.displayName) · \(phase.title)"
+    }
+
+    private func symbol(for phase: PrinterPhase) -> String {
+        switch phase {
+        case .offline: return "cube.transparent"
+        case .paused: return "pause.circle.fill"
+        case .printing, .pausing: return "cube.fill"
+        default: return "cube"
+        }
+    }
+
+    private func title(for phase: PrinterPhase, status: PrinterStatus) -> String {
+        let progress = status.progress.map(Format.percent)
+        switch phase {
+        case .offline, .connecting:
+            return ""
+        case .paused:
+            return [phase.title, progress].compactMap { $0 }.joined(separator: " ")
+        case .printing, .pausing:
+            let remaining = status.remainingSeconds.flatMap { $0 > 0 ? Format.duration($0) : nil }
+            let parts = [progress, remaining].compactMap { $0 }
+            return parts.isEmpty ? phase.title : parts.joined(separator: " · ")
+        default:
+            return phase.title
+        }
     }
 }
