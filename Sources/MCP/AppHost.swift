@@ -37,7 +37,7 @@ final class AppHost {
     func reconnect(with settings: PrinterSettings) { printer.reconnect(with: settings) }
     func disconnect() { printer.disconnect() }
 
-    func show(_ file: URL?, layer: Int?, hidden: Set<PathKind>?, slot: Int?, tab: InspectorTab?) async throws -> String {
+    func show(_ file: URL?, layer: Int?, hidden: Set<PathKind>?, hidesBed: Bool?, slot: Int?, tab: InspectorTab?) async throws -> String {
         if file != nil || layer != nil || slot != nil {
             guard !job.isBusy else { throw OperationError(message: String(localized: "The app is busy: \(job.activity.message ?? "")")) }
         }
@@ -48,6 +48,7 @@ final class AppHost {
         while file != nil && job.isBusy { try await Task.sleep(for: .milliseconds(100)) }
         if let layer, let count = job.sliced?.report.layers.count, count > 0 { job.visibleLayer = layer.clamped(to: 1...count) }
         if let hidden { job.hiddenKinds = hidden }
+        if let hidesBed { job.hidesBed = hidesBed }
 
         let null: Any = NSNull()
         return JSON.string([
@@ -56,7 +57,7 @@ final class AppHost {
             "slot": job.slot,
             "goal": job.goal.rawValue,
             "settings": job.settings?.report ?? null,
-            "hidden": job.hiddenKinds.map(\.colorName).sorted(),
+            "hidden": job.hiddenKinds.map(\.colorName).sorted() + (job.hidesBed ? ["bed"] : []),
             "layer": job.sliced == nil ? null : job.visibleLayer,
             "layers": job.sliced?.report.layers.count ?? null,
             "activity": job.activity.message ?? null,

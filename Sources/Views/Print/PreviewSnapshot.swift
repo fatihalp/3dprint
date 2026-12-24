@@ -2,16 +2,27 @@ import AppKit
 import SceneKit
 
 enum PreviewAngle: String, CaseIterable {
-    case front, back, left, right, top
+    case front, back, left, right, top, bottom
 
-    var camera: SCNVector3 {
+    static let target = SCNVector3(0, 20, 0)
+
+    private var camera: SCNVector3 {
         switch self {
         case .front: return SCNVector3(0, 350, 520)
         case .back: return SCNVector3(0, 350, -520)
         case .left: return SCNVector3(-520, 350, 0)
         case .right: return SCNVector3(520, 350, 0)
         case .top: return SCNVector3(0, 600, 1)
+        case .bottom: return SCNVector3(0, -600, 1)
         }
+    }
+
+    var hidesBed: Bool { self == .bottom }
+
+    @MainActor
+    func aim(_ node: SCNNode) {
+        node.position = camera
+        node.look(at: Self.target, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
     }
 }
 
@@ -25,6 +36,7 @@ enum PreviewSnapshot {
         if let model { scene.show(model, color: .systemOrange) }
         scene.show(paths: box)
         scene.showLayers(layers.count)
+        scene.showBed(!angle.hidesBed)
         SCNTransaction.flush()
         let renderer = SCNRenderer(device: nil)
         renderer.scene = scene.scene

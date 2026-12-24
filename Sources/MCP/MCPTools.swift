@@ -299,7 +299,7 @@ enum MCPTools {
             inputSchema: Schema.object([
                 "file_path": Schema.string("Absolute path to an STL, OBJ, 3MF or .gcode file."),
                 "layer": Schema.integer("Last visible layer of a .gcode file (default: all)."),
-                "angle": Schema.choices(PreviewAngle.self, "Side to look from (default: front)."),
+                "angle": Schema.choices(PreviewAngle.self, "Side to look from (default: front). bottom hides the bed and shows the first layer."),
                 "turns": turnsSchema,
                 "save_path": Schema.string("Absolute file path to also save the JPEG on disk.")
             ], required: ["file_path"]),
@@ -337,7 +337,7 @@ enum MCPTools {
             inputSchema: Schema.object([
                 "file_path": Schema.string("Absolute path to an STL, OBJ, 3MF or .gcode file."),
                 "layer": Schema.integer("Last visible layer of a sliced file."),
-                "hide": Schema.string("Comma-separated line colours to hide in the sliced preview: \(PathKind.allCases.map(\.colorName).joined(separator: ", ")). An empty text shows all."),
+                "hide": Schema.string("Comma-separated parts of the preview to hide: bed, or a line colour of a sliced file (\(PathKind.allCases.map(\.colorName).joined(separator: ", "))). An empty text shows all."),
                 "slot": Schema.integer("CANVAS slot to select: 0=A1 … 3=A4.", range: PrinterLimits.canvasSlots),
                 "tab": Schema.choices(InspectorTab.self)
             ]),
@@ -346,6 +346,7 @@ enum MCPTools {
             return .success(try await bridge.showInApp(
                 path: arguments.string("file_path"), layer: arguments.int("layer"),
                 hidden: arguments.string("hide").map { names in Set(PathKind.allCases.filter { names.contains($0.colorName) }) },
+                hidesBed: arguments.string("hide").map { $0.contains("bed") },
                 slot: try arguments.slot(), tab: try arguments.optionalChoice(InspectorTab.self, "tab")
             ))
         }

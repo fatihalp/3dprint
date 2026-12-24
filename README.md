@@ -36,7 +36,7 @@ The **Print** (Yazdır) tab takes a `.stl`, `.obj`, `.3mf` (one object) or `.gco
 
 1. The model appears on the bed. The front right corner (X 246–256, Y 0–20) is kept free.
 2. The app recommends settings from the ElegooSlicer profiles, the shape, the filament in the chosen slot and the goal (fast draft, normal, strong), with short reasons.
-3. **Slice** (Dilimle) runs the ElegooSlicer command line in the background, so ElegooSlicer must be installed. The layers, time, weight and supports are then shown.
+3. **Slice** (Dilimle) runs the ElegooSlicer command line in the background, so ElegooSlicer must be installed. The layers, time, weight and supports are then shown. The **Bed** (Tabla) row hides the bed, and **From below** (Alttan) shows the underside and the first layer.
 4. The G-code is checked for plate type, reserved corner and material before it can be sent. **Print** asks for confirmation, uploads and starts.
 
 ### Test Print
@@ -106,9 +106,9 @@ Control tools wait for the printer's response and report its confirmation or err
 | `capture_camera_image` | JPEG snapshot from the internal camera (`source: "cc2"`) or a configured external camera (`source: "external"`, optional `camera_name`), with optional `save_path`. |
 | `upload_and_print_gcode` | Upload a `.gcode` file over the LAN and optionally start it (`slot` 0–3, `start_immediately`). Refused when the file and the slot hold different materials, unless `allow_material_mismatch` is set. |
 | `prepare_print` | Analyse a model (`.stl`, `.obj`, `.3mf`), recommend settings for a `goal` and `slot`, slice it on the Mac and check the G-code. Accepts `turns`, `settings` overrides within the allowed ranges and `use_ai`. Sends nothing to the printer. |
-| `render_print_preview` | Picture of a model on the bed, or of a `.gcode` file up to a `layer`, from the front, back, left, right or top. |
+| `render_print_preview` | Picture of a model on the bed, or of a `.gcode` file up to a `layer`, from the front, back, left, right, top or bottom. From the bottom the bed is hidden. |
 | `check_gcode` | Time, weight, temperatures, plate side, bed leveling and problems of a `.gcode` file, and whether it matches a `slot`. |
-| `show_in_app` | Show a file, layer or tab in the open window, or report what it shows. |
+| `show_in_app` | Show a file, layer or tab in the open window, hide line colours or the bed, or report what it shows. |
 | `control_print_job` | `pause`, `resume`, `stop` or `emergency_stop`. |
 | `set_printer_controls` | Nozzle and bed targets, speed mode, light and fan speeds. |
 | `move_printer_axes` | `home` axes or `move` X/Y/Z by a distance in millimetres. |

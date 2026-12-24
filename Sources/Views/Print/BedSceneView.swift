@@ -8,6 +8,7 @@ struct BedSceneView: NSViewRepresentable {
     let layersID: UUID?
     let visibleLayer: Int
     let hiddenKinds: Set<PathKind>
+    let hidesBed: Bool
     let camera: PreviewCamera
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -18,7 +19,7 @@ struct BedSceneView: NSViewRepresentable {
         view.pointOfView = context.coordinator.scene.camera
         view.allowsCameraControl = true
         view.defaultCameraController.interactionMode = .orbitTurntable
-        view.defaultCameraController.target = SCNVector3(0, 20, 0)
+        view.defaultCameraController.target = PreviewAngle.target
         view.antialiasingMode = .multisampling4X
         view.contentBounds = { [scene = context.coordinator.scene] in scene.contentBounds }
         camera.view = view
@@ -48,6 +49,7 @@ struct BedSceneView: NSViewRepresentable {
                 shownColor = view.color
                 scene.paint(view.color)
             }
+            scene.showBed(!view.hidesBed)
             visibleLayer = view.visibleLayer
             hiddenKinds = view.hiddenKinds
 
@@ -91,11 +93,11 @@ final class BedScene {
         camera.camera = SCNCamera()
         camera.camera?.zFar = 3000
         camera.camera?.fieldOfView = fieldOfView
-        camera.position = angle.camera
-        camera.look(at: SCNVector3(0, 20, 0), up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
+        angle.aim(camera)
         scene.rootNode.addChildNode(camera)
         addLight(.ambient, intensity: 300, at: SCNVector3Zero)
         addLight(.directional, intensity: 650, at: SCNVector3(-200, 400, 250))
+        addLight(.directional, intensity: 650, at: SCNVector3(-60, -400, 60))
     }
 
     func show(_ model: Model?, color: NSColor) {
@@ -132,6 +134,8 @@ final class BedScene {
             layer.childNodes.forEach { $0.isHidden = hidden.contains($0.name ?? "") }
         }
     }
+
+    func showBed(_ isVisible: Bool) { bed.isHidden = !isVisible }
 
     var contentBounds: [simd_float3] {
         let lines = paths.childNodes.flatMap(\.childNodes)

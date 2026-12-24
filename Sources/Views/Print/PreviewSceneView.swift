@@ -7,6 +7,7 @@ final class PreviewCamera: ObservableObject {
     func zoomIn() { view?.zoom(by: 0.7) }
     func zoomOut() { view?.zoom(by: 1 / 0.7) }
     func fit() { view?.fit() }
+    func look(from angle: PreviewAngle) { view?.look(from: angle) }
 }
 
 final class PreviewSceneView: SCNView {
@@ -71,6 +72,14 @@ final class PreviewSceneView: SCNView {
             return across - simd_dot(offset, eye.node.simdWorldFront)
         }.max() ?? eye.depth
         place(eye.node, at: centre - eye.node.simdWorldFront * Self.allowed(depth), target: centre, animated: animated)
+    }
+
+    func look(from angle: PreviewAngle) {
+        guard let node = pointOfView else { return }
+        defaultCameraController.stopInertia()
+        angle.aim(node)
+        defaultCameraController.target = PreviewAngle.target
+        fit(animated: false)
     }
 
     override func scrollWheel(with event: NSEvent) {

@@ -166,6 +166,8 @@
 "Folder could not be opened" = "Klasör açılamadı";
 "Foreign object on the bed" = "Tablada yabancı cisim var";
 "Free space" = "Boş alan";
+"From below" = "Alttan";
+"From the front" = "Önden";
 "Front cover of the print head is off" = "Yazıcı kafasının ön kapağı çıkmış";
 "Goal" = "Amaç";
 "Grid" = "Izgara";

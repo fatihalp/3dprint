@@ -12,15 +12,15 @@ struct PreviewPane: View {
     var body: some View {
         BedSceneView(
             model: job.placedModel, color: partColor, layers: layers, layersID: job.sliced?.id, visibleLayer: job.visibleLayer,
-            hiddenKinds: job.hiddenKinds, camera: camera
+            hiddenKinds: job.hiddenKinds, hidesBed: job.hidesBed, camera: camera
         )
         .accessibilityLabel("Bed preview")
         .ignoresSafeArea()
         .overlay(alignment: .topTrailing) { legend.padding(.top, 40).padding(.trailing, Spacing.sm) }
         .overlay(alignment: .bottom) {
-            VStack(alignment: .trailing, spacing: Spacing.xs) {
-                zoomButtons
-                controls.frame(maxWidth: .infinity)
+            VStack(spacing: Spacing.xs) {
+                zoomButtons.frame(maxWidth: .infinity, alignment: .trailing)
+                controls
             }
             .padding(Spacing.md)
         }
@@ -32,39 +32,51 @@ struct PreviewPane: View {
             IconButton(systemImage: "plus", label: "Zoom in") { camera.zoomIn() }
             IconButton(systemImage: "minus", label: "Zoom out") { camera.zoomOut() }
             IconButton(systemImage: "arrow.up.left.and.down.right.and.arrow.up.right.and.down.left", label: "Fit") { camera.fit() }
+            IconButton(systemImage: "cube", label: "From the front") { look(from: .front) }
+            IconButton(systemImage: "square.3.layers.3d.bottom.filled", label: "From below") { look(from: .bottom) }
         }
         .padding(2)
         .glassEffect(in: Capsule())
     }
 
-    @ViewBuilder
     private var legend: some View {
-        if !layers.isEmpty {
-            VStack(alignment: .leading, spacing: Spacing.xxs) {
+        VStack(alignment: .leading, spacing: Spacing.xxs) {
+            if !layers.isEmpty {
                 ForEach(PathKind.allCases.filter { $0 != .other }, id: \.self) { kind in
-                    let isHidden = job.hiddenKinds.contains(kind)
-                    Button { job.hiddenKinds.formSymmetricDifference([kind]) } label: {
-                        HStack(spacing: Spacing.xs) {
-                            RoundedRectangle(cornerRadius: 3).fill(Color(nsColor: kind.swatch)).frame(width: 12, height: 12)
-                            Text(kind.title)
-                            Spacer(minLength: Spacing.xs)
-                            Image(systemName: isHidden ? "eye.slash" : "eye").foregroundStyle(.secondary)
-                        }
-                        .font(.caption)
-                        .opacity(isHidden ? 0.45 : 1)
-                        .frame(height: 22)
-                        .contentShape(Rectangle())
+                    legendRow(kind.title, swatch: kind.swatch, isHidden: job.hiddenKinds.contains(kind)) {
+                        job.hiddenKinds.formSymmetricDifference([kind])
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(kind.title)
-                    .accessibilityValue(isHidden ? "Hidden" : "Visible")
                 }
             }
-            .padding(.horizontal, Spacing.sm)
-            .padding(.vertical, Spacing.xs)
-            .frame(width: 148)
-            .glassEffect(in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            legendRow(String(localized: "Bed"), swatch: NSColor(white: 0.35, alpha: 1), isHidden: job.hidesBed) { job.hidesBed.toggle() }
         }
+        .padding(.horizontal, Spacing.sm)
+        .padding(.vertical, Spacing.xs)
+        .frame(width: 148)
+        .glassEffect(in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+    }
+
+    private func legendRow(_ title: String, swatch: NSColor, isHidden: Bool, toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            HStack(spacing: Spacing.xs) {
+                RoundedRectangle(cornerRadius: 3).fill(Color(nsColor: swatch)).frame(width: 12, height: 12)
+                Text(title)
+                Spacer(minLength: Spacing.xs)
+                Image(systemName: isHidden ? "eye.slash" : "eye").foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            .opacity(isHidden ? 0.45 : 1)
+            .frame(height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(isHidden ? "Hidden" : "Visible")
+    }
+
+    private func look(from angle: PreviewAngle) {
+        job.hidesBed = angle.hidesBed
+        camera.look(from: angle)
     }
 
     @ViewBuilder

@@ -323,9 +323,9 @@ final class PrinterBridge: @unchecked Sendable {
         }
     }
 
-    func showInApp(path: String?, layer: Int?, hidden: Set<PathKind>?, slot: Int?, tab: InspectorTab?) async throws -> String {
+    func showInApp(path: String?, layer: Int?, hidden: Set<PathKind>?, hidesBed: Bool?, slot: Int?, tab: InspectorTab?) async throws -> String {
         guard let host else { throw OperationError(message: "Open the 3D Print app first.") }
-        return try await host.show(path.map(Self.file), layer: layer, hidden: hidden, slot: slot, tab: tab)
+        return try await host.show(path.map(Self.file), layer: layer, hidden: hidden, hidesBed: hidesBed, slot: slot, tab: tab)
     }
 
     private func whenConnected(_ operation: () async -> OperationResult) async -> OperationResult {

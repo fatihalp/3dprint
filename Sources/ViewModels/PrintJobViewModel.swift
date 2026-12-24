@@ -42,6 +42,7 @@ final class PrintJobViewModel: ObservableObject {
     @Published private(set) var filament = SlicerProfiles.filament(for: nil)
     @Published var visibleLayer = 0
     @Published var hiddenKinds: Set<PathKind> = []
+    @Published var hidesBed = false
     @Published var settings: PrintSettings? {
         didSet {
             if settings != oldValue { sliced = nil }
