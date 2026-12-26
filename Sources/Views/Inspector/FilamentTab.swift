@@ -27,8 +27,8 @@ struct FilamentTab: View {
         VStack(alignment: .leading, spacing: Spacing.md) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("A\(index + 1) · \(slot?.displayName ?? "Bilinmiyor")").font(.title3.weight(.semibold))
-                    Text(description).font(.callout).foregroundStyle(.secondary)
+                    Text("A\(index + 1) · \(slot?.displayName ?? String(localized: "Unknown material"))").font(.title3.weight(.semibold))
+                    Text(slot?.summary ?? String(localized: "The state of the slot is unavailable")).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Edit settings") { isEditing = true }
@@ -51,16 +51,6 @@ struct FilamentTab: View {
             if isLocked { Text("Filament cannot be changed while printing.").font(.caption).foregroundStyle(.secondary) }
         }
         .card()
-    }
-
-    private var description: String {
-        guard let slot else { return String(localized: "The state of the slot is unavailable") }
-        var parts = [slot.state.label]
-        if !slot.isEmpty {
-            if !slot.brand.isEmpty { parts.append(slot.brand) }
-            if let minimum = slot.minTemperature, let maximum = slot.maxTemperature { parts.append("\(minimum)–\(maximum) °C") }
-        }
-        return parts.joined(separator: " · ")
     }
 }
 

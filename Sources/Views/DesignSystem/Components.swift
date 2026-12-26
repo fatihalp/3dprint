@@ -67,6 +67,10 @@ struct Banner: View {
             }
         }
         .card(padding: Spacing.sm)
+        .overlay {
+            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                .strokeBorder(tone.color.opacity(0.28), lineWidth: 0.75)
+        }
         .accessibilityElement(children: .contain)
     }
 }
@@ -90,12 +94,16 @@ struct SlotPicker: View {
     let selection: Int?
     var requiresFilament = false
     let onSelect: (Int) -> Void
+    @State private var hoveredSlot: Int?
 
     var body: some View {
         HStack(spacing: Spacing.xs) {
             ForEach(PrinterLimits.canvasSlots, id: \.self) { index in
                 let slot = status.slot(index)
                 let isDisabled = requiresFilament && slot?.isEmpty != false
+                let isSelected = selection == index
+                let isHovered = hoveredSlot == index && !isDisabled
+                let shape = RoundedRectangle(cornerRadius: Radius.sm, style: .continuous)
                 Button { onSelect(index) } label: {
                     VStack(spacing: Spacing.xs) {
                         Circle()
@@ -109,15 +117,17 @@ struct SlotPicker: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, Spacing.sm)
-                    .background(selection == index ? Surface.selection : Surface.card, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                    .background(isSelected ? Surface.selection : isHovered ? Surface.hover : Surface.card, in: shape)
+                    .overlay(shape.strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Surface.border, lineWidth: isSelected ? 1 : 0.5))
+                    .contentShape(shape)
                 }
                 .buttonStyle(.plain)
                 .disabled(isDisabled)
                 .opacity(isDisabled ? 0.5 : 1)
+                .onHover { hoveredSlot = $0 ? index : (hoveredSlot == index ? nil : hoveredSlot) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Slot A\(index + 1), \(slot?.displayName ?? String(localized: "Unknown material"))")
-                .accessibilityAddTraits(selection == index ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             }
         }
     }
@@ -272,11 +282,13 @@ struct SegmentBar<Value: Hashable>: View {
     let segments: [Segment]
     let selection: Value
     let onSelect: (Value) -> Void
+    @State private var hovered: Value?
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(segments) { segment in
                 let isSelected = segment.value == selection
+                let isHovered = hovered == segment.value && !isSelected
                 Button { if !isSelected { onSelect(segment.value) } } label: {
                     VStack(spacing: 1) {
                         Text(segment.title).font(.callout.weight(isSelected ? .semibold : .regular))
@@ -285,15 +297,17 @@ struct SegmentBar<Value: Hashable>: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
-                    .background(isSelected ? Color.white.opacity(0.14) : .clear, in: RoundedRectangle(cornerRadius: Radius.sm - 2, style: .continuous))
+                    .background(isSelected ? Color.white.opacity(0.14) : isHovered ? Color.white.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: Radius.sm - 2, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { hovered = $0 ? segment.value : (hovered == segment.value ? nil : hovered) }
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
         .padding(2)
         .background(Surface.card, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).strokeBorder(Surface.border, lineWidth: 0.5))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
     }

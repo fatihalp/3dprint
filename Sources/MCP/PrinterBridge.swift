@@ -78,9 +78,8 @@ final class PrinterBridge: @unchecked Sendable {
                 lastUpdate: state.lastStatusAt,
                 note: error ?? state.disconnectReason
             )
-            let clock = ISO8601DateFormatter()
             report["recent_alerts"] = state.alertLog.map { alert -> JSONObject in
-                ["code": alert.code, "description": PrinterAlert.describe(alert.code), "at": clock.string(from: alert.date)]
+                ["code": alert.code, "description": PrinterAlert.describe(alert.code), "at": Format.iso8601(alert.date)]
             }
             if let slot = state.startedSlot, let warning = state.status.feedingWarning(expected: slot) { report["slot_warning"] = warning }
             if includeRaw { report["raw_status"] = JSON.object(from: state.lastFullStatus) }
@@ -374,8 +373,12 @@ final class PrinterBridge: @unchecked Sendable {
 
     private func attemptConnection(_ settings: PrinterSettings) async -> String? {
         await withCheckedContinuation { continuation in
-            state.withLock { $0.connectWaiters.append(continuation) }
-            client.connect(settings)
+            let shouldConnect = state.withLock { state -> Bool in
+                let isFirst = state.connectWaiters.isEmpty
+                state.connectWaiters.append(continuation)
+                return isFirst
+            }
+            if shouldConnect { client.connect(settings) }
         }
         return state.withLock { state in
             state.isConnected ? nil : state.disconnectReason ?? "Printer at \(settings.ip) did not respond. Verify it is powered on and LAN Only Mode is enabled."
@@ -387,7 +390,7 @@ final class PrinterBridge: @unchecked Sendable {
         case .connected:
             break
         case .closed:
-            state.withLockUnchecked { $0.endSession() }
+            resumeWaiters { $0.endSession() }
         case .disconnected(let reason, _):
             resumeWaiters { state in
                 state.endSession()

@@ -30,20 +30,35 @@ enum ModelLoader {
     }
 
     static func write(_ model: Model, to url: URL) throws {
-        var data = Data(count: 80)
-        withUnsafeBytes(of: UInt32(model.triangleCount).littleEndian) { data.append(contentsOf: $0) }
-        data.reserveCapacity(84 + model.triangleCount * 50)
-        for index in stride(from: 0, to: model.triangleCount * 3, by: 3) {
-            let corners = model.vertices[index..<index + 3]
-            let a = corners[index], b = corners[index + 1], c = corners[index + 2]
-            let cross = simd_cross(b - a, c - a)
-            let normal = simd_length(cross) > 0 ? simd_normalize(cross) : .zero
-            for vector in [normal, a, b, c] {
-                for value in [vector.x, vector.y, vector.z] {
-                    withUnsafeBytes(of: value.bitPattern.littleEndian) { data.append(contentsOf: $0) }
-                }
+        let triangleCount = model.triangleCount
+        var data = Data(count: 84 + triangleCount * 50)
+        data.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var count = UInt32(triangleCount).littleEndian
+            memcpy(base.advanced(by: 80), &count, 4)
+
+            func writeVector(_ vector: SIMD3<Float>, at offset: Int) {
+                var x = vector.x.bitPattern.littleEndian
+                var y = vector.y.bitPattern.littleEndian
+                var z = vector.z.bitPattern.littleEndian
+                memcpy(base.advanced(by: offset), &x, 4)
+                memcpy(base.advanced(by: offset + 4), &y, 4)
+                memcpy(base.advanced(by: offset + 8), &z, 4)
             }
-            data.append(contentsOf: [0, 0])
+
+            for triangle in 0..<triangleCount {
+                let vertexIndex = triangle * 3
+                let a = model.vertices[vertexIndex]
+                let b = model.vertices[vertexIndex + 1]
+                let c = model.vertices[vertexIndex + 2]
+                let cross = simd_cross(b - a, c - a)
+                let normal = simd_length(cross) > 0 ? simd_normalize(cross) : .zero
+                let offset = 84 + triangle * 50
+                writeVector(normal, at: offset)
+                writeVector(a, at: offset + 12)
+                writeVector(b, at: offset + 24)
+                writeVector(c, at: offset + 36)
+            }
         }
         try data.write(to: url)
     }
@@ -71,7 +86,7 @@ enum ModelLoader {
 
     private static func asciiSTL(_ data: Data) -> [SIMD3<Float>] {
         String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).compactMap { line in
-            let words = line.split(separator: " ")
+            let words = line.split(whereSeparator: \.isWhitespace)
             guard words.count == 4, words[0] == "vertex" else { return nil }
             return vector(words.dropFirst())
         }
@@ -82,7 +97,7 @@ enum ModelLoader {
         var points: [SIMD3<Float>] = []
         var result: [SIMD3<Float>] = []
         for line in text.split(whereSeparator: \.isNewline) {
-            let words = line.split(separator: " ")
+            let words = line.split(whereSeparator: \.isWhitespace)
             if words.first == "v", let point = vector(words.dropFirst().prefix(3)) { points.append(point) }
             guard words.first == "f" else { continue }
             let corners = try words.dropFirst().map { word -> SIMD3<Float> in

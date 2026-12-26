@@ -124,6 +124,7 @@ final class CameraFeed: ObservableObject, Identifiable {
                 let lastActivity = max(self.lastFrameAt ?? startedAt, startedAt)
                 if Date().timeIntervalSince(lastActivity) > Self.stallTimeout {
                     continuation.finish(throwing: CameraError.timedOut(urlString))
+                    return
                 }
             }
         }
@@ -152,15 +153,14 @@ final class CameraFeed: ObservableObject, Identifiable {
 
     private func fail(_ error: Error) -> Double? {
         guard !Task.isCancelled else { return nil }
-        consecutiveFailures += 1
-        let isOffline = image == nil || consecutiveFailures >= Self.failuresBeforeOffline
-
-        if isOffline, CameraError.isAuthenticationFailure(error) {
+        if CameraError.isAuthenticationFailure(error) {
             clearPicture()
             phase = .needsPassword
             task = nil
             return nil
         }
+        consecutiveFailures += 1
+        let isOffline = image == nil || consecutiveFailures >= Self.failuresBeforeOffline
         if isOffline {
             clearPicture()
             phase = .failed(error.localizedDescription)

@@ -8,6 +8,11 @@ final class PrintJobViewModel: ObservableObject {
         case opening, slicing, thinking, starting
         case uploading(Double)
 
+        var uploadProgress: Double? {
+            if case .uploading(let part) = self { return part }
+            return nil
+        }
+
         var message: String? {
             switch self {
             case .idle: return nil
@@ -63,7 +68,7 @@ final class PrintJobViewModel: ObservableObject {
         self.printer = printer
         service = PrintService(client: printer.client)
         aiProvider = PrintAI.available()
-        statusObserver = printer.$status.receive(on: DispatchQueue.main).sink { [weak self] _ in
+        statusObserver = printer.$status.sink { [weak self] _ in
             MainActor.assumeIsolated { self?.printerChanged() }
         }
     }
@@ -75,6 +80,12 @@ final class PrintJobViewModel: ObservableObject {
     var blocker: String? {
         guard let report = sliced?.report else { return nil }
         return report.problems.first ?? printer.startBlocker ?? report.mismatch(with: tray)
+    }
+
+    var confirmationMessage: String {
+        let slotText = tray.map { String(localized: "Does slot A\($0.id + 1) really hold \($0.displayName)?") } ?? ""
+        let report = sliced?.report
+        return String(localized: "Is the bed empty and clean? \(slotText)\n\(Format.duration(report?.seconds ?? 0)), \(Int((report?.grams ?? 0).rounded())) g. Bed leveling is off.")
     }
 
     var aiQuestion: String? {

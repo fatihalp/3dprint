@@ -132,6 +132,20 @@ final class MCPServer: @unchecked Sendable {
     }
 
     private static let defaultProtocolVersion = "2024-11-05"
+
+    static var clientConfigurationJSON: String {
+        let path = Bundle.main.executablePath ?? "/Applications/3D Print.app/Contents/MacOS/3D Print"
+        return """
+        {
+          "mcpServers": {
+            "3dprint": {
+              "command": "\(path)",
+              "args": ["--mcp"]
+            }
+          }
+        }
+        """
+    }
     private static let instructions = """
     Everything the 3D Print app does with the Elegoo Centauri Carbon 2. To print a model: prepare_print recommends settings and slices it, \
     render_print_preview shows the result, check_gcode checks it against a CANVAS slot, and upload_and_print_gcode sends and starts it. \

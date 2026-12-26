@@ -152,30 +152,29 @@ struct PrintTab: View {
     }
 
     private var primaryButton: some View {
-        Button {
-            if job.sliced == nil { job.slice() } else { isConfirmingPrint = true }
-        } label: {
-            HStack(spacing: Spacing.xs) {
-                if job.isBusy { ProgressView().controlSize(.small) }
-                Text(job.activity.message ?? (job.sliced == nil ? String(localized: "Slice") : String(localized: "Print")))
+        VStack(spacing: Spacing.xs) {
+            if let progress = job.activity.uploadProgress {
+                ProgressView(value: progress).tint(.accentColor)
             }
-            .frame(maxWidth: .infinity)
+            Button {
+                if job.sliced == nil { job.slice() } else { isConfirmingPrint = true }
+            } label: {
+                HStack(spacing: Spacing.xs) {
+                    if job.isBusy { ProgressView().controlSize(.small) }
+                    Text(job.activity.message ?? (job.sliced == nil ? String(localized: "Slice") : String(localized: "Print")))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(job.isBusy || (job.sliced == nil ? job.geometry?.fitsBed != true : job.blocker != nil))
+            .confirmationDialog("Start printing?", isPresented: $isConfirmingPrint) {
+                Button("Print") { job.print(onStarted: onStarted) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(job.confirmationMessage)
+            }
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .disabled(job.isBusy || (job.sliced == nil ? job.geometry?.fitsBed != true : job.blocker != nil))
-        .confirmationDialog("Start printing?", isPresented: $isConfirmingPrint) {
-            Button("Print") { job.print(onStarted: onStarted) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(confirmation)
-        }
-    }
-
-    private var confirmation: String {
-        let slot = job.tray.map { String(localized: "Does slot A\($0.id + 1) really hold \($0.displayName)?") } ?? ""
-        let report = job.sliced?.report
-        return String(localized: "Is the bed empty and clean? \(slot)\n\(Format.duration(report?.seconds ?? 0)), \(Int((report?.grams ?? 0).rounded())) g. Bed leveling is off.")
     }
 }
 

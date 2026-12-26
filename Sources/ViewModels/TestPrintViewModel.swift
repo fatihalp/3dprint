@@ -11,6 +11,11 @@ final class TestPrintViewModel: ObservableObject {
         case printing
         case finished, stopped
 
+        var uploadProgress: Double? {
+            if case .uploading(let part) = self { return part }
+            return nil
+        }
+
         var message: String? {
             switch self {
             case .slicing: return String(localized: "Preparing the test part…")

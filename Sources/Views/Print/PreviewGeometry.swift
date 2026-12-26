@@ -15,9 +15,11 @@ enum PreviewGeometry {
         for index in stride(from: 0, to: model.vertices.count - 2, by: 3) {
             let cross = simd_cross(model.vertices[index + 1] - model.vertices[index], model.vertices[index + 2] - model.vertices[index])
             let normal = simd_length(cross) > 0 ? simd_normalize(cross) : SIMD3(0, 0, 1)
-            normals += [normal, normal, normal]
+            normals.append(normal)
+            normals.append(normal)
+            normals.append(normal)
         }
-        let element = SCNGeometryElement(indices: (0..<UInt32(model.vertices.count)).map { $0 }, primitiveType: .triangles)
+        let element = SCNGeometryElement(data: nil, primitiveType: .triangles, primitiveCount: model.triangleCount, bytesPerIndex: 0)
         return SCNGeometry(sources: [source(model.vertices, .vertex), source(normals, .normal)], elements: [element])
     }
 
@@ -41,20 +43,53 @@ enum PreviewGeometry {
         colors.reserveCapacity(segments.count * 6)
         indices.reserveCapacity(segments.count * 12)
         let up = SIMD3<Float>(0, 0, 1), color = kind.linearColor
+        let heightOffset = up * layer.height
+        let bevelUp = up * 0.6
         for segment in segments {
             let along = simd_normalize(segment.to - segment.from)
             let side = SIMD3(-along.y, along.x, 0)
-            let base = UInt32(vertices.count), half = side * segment.width / 2
-            for end in [segment.from, segment.to] {
-                let top = SIMD3(end.x, end.y, layer.z), low = top - up * layer.height
-                vertices += [low + half, top, low - half]
-                normals += [simd_normalize(side + up * 0.6), up, simd_normalize(up * 0.6 - side)]
-                colors += [color, color, color]
-            }
-            for offset: UInt32 in [0, 1] {
-                let a = base + offset
-                indices += [a, a + 1, a + 4, a, a + 4, a + 3]
-            }
+            let base = UInt32(vertices.count), half = side * (segment.width * 0.5)
+            let rightNormal = simd_normalize(side + bevelUp)
+            let leftNormal = simd_normalize(bevelUp - side)
+
+            let startTop = SIMD3(segment.from.x, segment.from.y, layer.z)
+            let startLow = startTop - heightOffset
+            vertices.append(startLow + half)
+            vertices.append(startTop)
+            vertices.append(startLow - half)
+            normals.append(rightNormal)
+            normals.append(up)
+            normals.append(leftNormal)
+            colors.append(color)
+            colors.append(color)
+            colors.append(color)
+
+            let endTop = SIMD3(segment.to.x, segment.to.y, layer.z)
+            let endLow = endTop - heightOffset
+            vertices.append(endLow + half)
+            vertices.append(endTop)
+            vertices.append(endLow - half)
+            normals.append(rightNormal)
+            normals.append(up)
+            normals.append(leftNormal)
+            colors.append(color)
+            colors.append(color)
+            colors.append(color)
+
+            indices.append(base)
+            indices.append(base + 1)
+            indices.append(base + 4)
+            indices.append(base)
+            indices.append(base + 4)
+            indices.append(base + 3)
+
+            let next = base + 1
+            indices.append(next)
+            indices.append(next + 1)
+            indices.append(next + 4)
+            indices.append(next)
+            indices.append(next + 4)
+            indices.append(next + 3)
         }
         let geometry = SCNGeometry(
             sources: [source(vertices, .vertex), source(normals, .normal), source(colors, .color)],

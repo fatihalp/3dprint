@@ -72,7 +72,7 @@ private struct CommandsPane: View {
             HStack {
                 Text("\(console.records.count) commands").font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Copy") { Pasteboard.copy(report) }.controlSize(.small)
+                Button("Copy") { Pasteboard.copy(console.commandsReport) }.controlSize(.small)
                 Button("Clear") { console.clearRecords() }.controlSize(.small)
             }
 
@@ -106,7 +106,7 @@ private struct CommandsPane: View {
             HStack(spacing: Spacing.xs) {
                 TextField("Method", text: $customMethod).frame(width: 90)
                 TextField(String(#"{"power": 0}"#), text: $customParams)
-                Button("Send", action: sendCustomCommand)
+                Button("Send") { customError = printer.sendRawCommand(methodText: customMethod, paramsText: customParams) }
                     .buttonStyle(.borderedProminent)
                     .disabled(!printer.isConnected)
             }
@@ -116,35 +116,6 @@ private struct CommandsPane: View {
                 Text(customError).font(.caption).foregroundStyle(Tone.critical.color)
             }
         }
-    }
-
-    private var report: String {
-        console.records.reversed().map { record in
-            "[\(Format.clockWithMilliseconds(record.sentAt))] #\(record.id) method=\(record.method) (\(record.label)) -> \(record.badgeText)\n  TX: \(record.requestJSON)\n  RX: \(record.responseJSON ?? "<none>")"
-        }
-        .joined(separator: "\n\n")
-    }
-
-    private func sendCustomCommand() {
-        customError = nil
-        guard let method = Int(customMethod.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            customError = String(localized: "The method must be a number, for example 1029.")
-            return
-        }
-        guard !RPCMethod.canStartLeveling(method) else {
-            customError = String(localized: "This command can start bed leveling, which is off in this app.")
-            return
-        }
-        let raw = customParams.trimmingCharacters(in: .whitespacesAndNewlines)
-        var params: JSONObject = [:]
-        if !raw.isEmpty {
-            guard let object = JSON.object(from: raw) else {
-                customError = String(localized: #"Parameters must be valid JSON, for example {"power": 0}."#)
-                return
-            }
-            params = object
-        }
-        printer.perform(PrinterCommand(method: method, label: String(localized: "Raw command \(String(method))"), params: params, followUps: []))
     }
 }
 
@@ -194,20 +165,15 @@ private struct TrafficPane: View {
     @ObservedObject var console: CommandConsole
     @State private var hidesStatusUpdates = true
 
-    private var entries: [TrafficEntry] {
-        let visible = hidesStatusUpdates ? console.traffic.filter { !$0.topic.hasSuffix("/api_status") } : console.traffic
-        return visible.reversed()
-    }
+    private var entries: [TrafficEntry] { console.trafficEntries(hidingStatus: hidesStatusUpdates) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack {
                 Toggle("Hide status broadcasts", isOn: $hidesStatusUpdates).toggleStyle(.checkbox).font(.caption)
                 Spacer()
-                Button("Copy") {
-                    Pasteboard.copy(entries.map { "[\(Format.clockWithMilliseconds($0.timestamp))] \($0.direction.rawValue) \($0.topic)\n\($0.payload)" }.joined(separator: "\n\n"))
-                }
-                .controlSize(.small)
+                Button("Copy") { Pasteboard.copy(console.trafficReport(hidingStatus: hidesStatusUpdates)) }
+                    .controlSize(.small)
                 Button("Clear") { console.clearTraffic() }.controlSize(.small)
             }
             ScrollView {
@@ -237,9 +203,7 @@ private struct StatusPayloadPane: View {
     @ObservedObject var printer: PrinterViewModel
     @ObservedObject var console: CommandConsole
 
-    private var prettyPayload: String {
-        JSON.object(from: console.latestStatusPayload).map { JSON.string($0, pretty: true) } ?? ""
-    }
+    private var prettyPayload: String { console.formattedStatusPayload }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {

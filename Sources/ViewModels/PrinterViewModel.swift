@@ -163,6 +163,25 @@ final class PrinterViewModel: ObservableObject {
         commands.forEach { perform($0) }
     }
 
+    func sendRawCommand(methodText: String, paramsText: String) -> String? {
+        guard let method = Int(methodText.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            return String(localized: "The method must be a number, for example 1029.")
+        }
+        guard !RPCMethod.canStartLeveling(method) else {
+            return String(localized: "This command can start bed leveling, which is off in this app.")
+        }
+        let raw = paramsText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var params: JSONObject = [:]
+        if !raw.isEmpty {
+            guard let object = JSON.object(from: raw) else {
+                return String(localized: #"Parameters must be valid JSON, for example {"power": 0}."#)
+            }
+            params = object
+        }
+        perform(PrinterCommand(method: method, label: String(localized: "Raw command \(String(method))"), params: params, followUps: []))
+        return nil
+    }
+
     func requireConnection() -> Bool {
         guard isConnected else {
             announce(String(localized: "The printer is not connected."), isError: true)

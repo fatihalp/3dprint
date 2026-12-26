@@ -106,6 +106,15 @@ struct FilamentSlot: Identifiable, Equatable {
         return label.isEmpty ? Format.unavailable : label
     }
 
+    var summary: String {
+        var parts = [state.label]
+        if !isEmpty {
+            if !brand.isEmpty { parts.append(brand) }
+            if let minTemperature, let maxTemperature { parts.append("\(minTemperature)–\(maxTemperature) °C") }
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var displayName: String {
         if isEmpty { return String(localized: "Empty") }
         if !material.isEmpty { return material }
@@ -174,6 +183,7 @@ struct PrinterStatus: Equatable {
         var chassis: Int?
     }
 
+    static let defaultModelName = "Elegoo Centauri Carbon 2"
     private static let resumedAfterSeconds = 5
 
     var hasTelemetry = false
@@ -276,6 +286,8 @@ struct PrinterStatus: Equatable {
 
     var speedLabel: String? { speedModeCode.map(SpeedMode.label(forCode:)) }
 
+    var model: String { modelName ?? Self.defaultModelName }
+
     func slot(_ id: Int) -> FilamentSlot? { slots.first { $0.id == id } }
 
     mutating func apply(_ payload: JSONObject, isSnapshot: Bool = false) {
@@ -287,6 +299,7 @@ struct PrinterStatus: Equatable {
             } else if phase == .idle || !previousJob.isEmpty && jobID != previousJob
                 || phase == .printing && Self.hasPrintedOn(from: elapsedAtAlert ?? 0, to: elapsedSeconds ?? 0) {
                 alerts = []
+                elapsedAtAlert = nil
             }
         }
         if isSnapshot { hasSnapshot = true }

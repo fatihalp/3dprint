@@ -36,6 +36,7 @@ struct BedSceneView: NSViewRepresentable {
         private var shownModel: UUID?
         private var shownColor: NSColor?
         private var shownLayers: UUID?
+        private var shownHidesBed: Bool?
         private var visibleLayer = 0
         private var hiddenKinds: Set<PathKind> = []
         private var task: Task<Void, Never>?
@@ -49,7 +50,12 @@ struct BedSceneView: NSViewRepresentable {
                 shownColor = view.color
                 scene.paint(view.color)
             }
-            scene.showBed(!view.hidesBed)
+            if view.hidesBed != shownHidesBed {
+                shownHidesBed = view.hidesBed
+                scene.showBed(!view.hidesBed)
+            }
+
+            let layerFilterChanged = view.visibleLayer != visibleLayer || view.hiddenKinds != hiddenKinds
             visibleLayer = view.visibleLayer
             hiddenKinds = view.hiddenKinds
 
@@ -65,9 +71,12 @@ struct BedSceneView: NSViewRepresentable {
                         scene.show(paths: box)
                         scene.showLayers(visibleLayer, hiding: hiddenKinds)
                     }
+                } else {
+                    scene.showLayers(visibleLayer, hiding: hiddenKinds)
                 }
+            } else if layerFilterChanged {
+                scene.showLayers(visibleLayer, hiding: hiddenKinds)
             }
-            scene.showLayers(visibleLayer, hiding: hiddenKinds)
         }
     }
 }

@@ -234,6 +234,7 @@
 "Model" = "Model";
 "More options for %@" = "%@ için diğer seçenekler";
 "Motion" = "Hareket";
+"Move: %@ %@%lld mm" = "Hareket: %1$@ %2$@%3$lld mm";
 "Name" = "Ad";
 "New camera" = "Yeni kamera";
 "No AI is available on this Mac." = "Bu Mac'te kullanılabilir yapay zeka yok.";

@@ -188,7 +188,7 @@ private struct DeviceInfo: View {
     var body: some View {
         AdvancedSection(title: "Printer information") {
             VStack(spacing: Spacing.xs) {
-                ValueRow(label: "Model", value: printer.status.modelName ?? "Elegoo Centauri Carbon 2")
+                ValueRow(label: "Model", value: printer.status.model)
                 ValueRow(label: "Firmware", value: printer.status.firmwareVersion ?? Format.unavailable)
                 ValueRow(label: "Free space", value: Format.storage(free: printer.status.diskFreeBytes, total: printer.status.diskTotalBytes))
                 ValueRow(label: "IP address", value: printer.settings.ip.isEmpty ? Format.unavailable : printer.settings.ip)

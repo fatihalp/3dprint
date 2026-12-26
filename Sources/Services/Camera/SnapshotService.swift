@@ -32,11 +32,15 @@ enum SnapshotService {
         guard let password = await camera.resolvedPassword() else { throw CameraError.missingPassword(camera.name) }
         do {
             return try await largestPicture(from: camera.onMainStream, password: password)
+        } catch where CameraError.isAuthenticationFailure(error) {
+            throw error
         } catch where CameraError.isRefusedRequest(error) && camera.onMainStream != camera {
             return try await curlDigest(url: plainURL, username: camera.effectiveUsername, password: password)
         } catch {
+            var authenticated = camera.onMainStream
+            authenticated.password = password
             guard FFmpegGrabber.isAvailable, !Task.isCancelled,
-                  let fallback = try? await FFmpegGrabber.frame(from: camera.onMainStream.streamURL(printerHost: printerHost)) else { throw error }
+                  let fallback = try? await FFmpegGrabber.frame(from: authenticated.streamURL(printerHost: printerHost)) else { throw error }
             return fallback
         }
     }

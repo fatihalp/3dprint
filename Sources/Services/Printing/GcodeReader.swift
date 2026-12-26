@@ -23,6 +23,7 @@ enum GcodeReader {
         var isAbsoluteExtrusion = false
         var lastExtrusion: Float = 0
         let newline = UInt8(ascii: "\n")
+        let bedLimit = -bedTolerance...(PrinterBed.size + bedTolerance)
 
         func finishLayer() {
             if let done = layer, !done.segments.isEmpty { report.layers.append(done) }
@@ -49,8 +50,7 @@ enum GcodeReader {
                     layer?.segments.append(PathSegment(from: from, to: target, width: width, kind: kind))
                     if kind == .support { report.hasSupport = true }
                     if PrinterBed.isReserved(x: target.x, y: target.y) { report.reservedMoves += 1 }
-                    let limit = -bedTolerance...(PrinterBed.size + bedTolerance)
-                    if !limit.contains(target.x) || !limit.contains(target.y) { report.outsideMoves += 1 }
+                    if !bedLimit.contains(target.x) || !bedLimit.contains(target.y) { report.outsideMoves += 1 }
                 }
                 position = target
             } else if first == UInt8(ascii: ";") {
@@ -77,7 +77,7 @@ enum GcodeReader {
                 let text = String(decoding: line.prefix(120), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.hasPrefix("M82") { isAbsoluteExtrusion = true }
                 if text.hasPrefix("M83") { isAbsoluteExtrusion = false }
-                if text.hasPrefix("G92"), text.contains("E") { lastExtrusion = 0 }
+                if text.hasPrefix("G92"), text.contains("E") { lastExtrusion = Move(line).e ?? 0 }
                 if text.hasPrefix("M190"), report.bedTemperature == nil { report.bedTemperature = text.temperature }
                 if text.hasPrefix("M109"), report.nozzleTemperature == nil { report.nozzleTemperature = text.temperature }
                 if text.hasPrefix(GcodeSanitizer.leveling) { report.hasActiveLeveling = true }
@@ -139,6 +139,7 @@ private struct Move {
             let byte = line[index]
             switch byte {
             case UInt8(ascii: "-"): sign = -1
+            case UInt8(ascii: "+"): break
             case UInt8(ascii: "."): scale = 1
             case UInt8(ascii: "0")...UInt8(ascii: "9"):
                 value = value * 10 + Float(byte - UInt8(ascii: "0"))
@@ -157,6 +158,7 @@ private extension String {
     }
 
     var temperature: Int? {
-        split(separator: " ").first { $0.hasPrefix("S") }.flatMap { Double($0.dropFirst()) }.map { Int($0) }
+        let code = split(separator: ";", maxSplits: 1).first ?? Substring(self)
+        return code.split(whereSeparator: \.isWhitespace).first { $0.hasPrefix("S") }.flatMap { Double($0.dropFirst()) }.map { Int($0) }
     }
 }

@@ -67,6 +67,28 @@ final class CommandConsole: ObservableObject {
     func clearRecords() { records.removeAll() }
     func clearTraffic() { traffic.removeAll() }
 
+    var commandsReport: String {
+        records.reversed().map { record in
+            "[\(Format.clockWithMilliseconds(record.sentAt))] #\(record.id) method=\(record.method) (\(record.label)) -> \(record.badgeText)\n  TX: \(record.requestJSON)\n  RX: \(record.responseJSON ?? "<none>")"
+        }
+        .joined(separator: "\n\n")
+    }
+
+    func trafficEntries(hidingStatus: Bool) -> [TrafficEntry] {
+        let visible = hidingStatus ? traffic.filter { !$0.topic.hasSuffix("/api_status") } : traffic
+        return visible.reversed()
+    }
+
+    func trafficReport(hidingStatus: Bool) -> String {
+        trafficEntries(hidingStatus: hidingStatus)
+            .map { "[\(Format.clockWithMilliseconds($0.timestamp))] \($0.direction.rawValue) \($0.topic)\n\($0.payload)" }
+            .joined(separator: "\n\n")
+    }
+
+    var formattedStatusPayload: String {
+        JSON.object(from: latestStatusPayload).map { JSON.string($0, pretty: true) } ?? ""
+    }
+
     private static func trim<Element>(_ items: inout [Element], limit: Int) {
         if items.count > limit + trimSlack { items.removeFirst(items.count - limit) }
     }

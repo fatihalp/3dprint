@@ -35,8 +35,6 @@ final class PreviewSceneView: SCNView {
         return Eye(node: node, target: target, depth: depth, slope: Float(tan(camera.fieldOfView * .pi / 360)))
     }
 
-    private static func allowed(_ depth: Float) -> Float { min(max(depth, depthRange.lowerBound), depthRange.upperBound) }
-
     private func place(_ node: SCNNode, at position: simd_float3, target: simd_float3, animated: Bool) {
         defaultCameraController.stopInertia()
         SCNTransaction.begin()
@@ -48,7 +46,7 @@ final class PreviewSceneView: SCNView {
 
     func zoom(by factor: Float, at location: CGPoint? = nil, animated: Bool = true) {
         guard let eye else { return }
-        let factor = Self.allowed(eye.depth * factor) / eye.depth
+        let factor = (eye.depth * factor).clamped(to: Self.depthRange) / eye.depth
         let point = location ?? CGPoint(x: bounds.midX, y: bounds.midY)
         let perPoint = 2 * eye.depth * eye.slope / Float(bounds.height)
         let anchor = eye.node.simdWorldPosition + eye.node.simdWorldFront * eye.depth
@@ -71,7 +69,7 @@ final class PreviewSceneView: SCNView {
             let across = max(abs(simd_dot(offset, eye.node.simdWorldRight)) / side, abs(simd_dot(offset, eye.node.simdWorldUp)) / up)
             return across - simd_dot(offset, eye.node.simdWorldFront)
         }.max() ?? eye.depth
-        place(eye.node, at: centre - eye.node.simdWorldFront * Self.allowed(depth), target: centre, animated: animated)
+        place(eye.node, at: centre - eye.node.simdWorldFront * depth.clamped(to: Self.depthRange), target: centre, animated: animated)
     }
 
     func look(from angle: PreviewAngle) {
@@ -86,7 +84,7 @@ final class PreviewSceneView: SCNView {
         let forward = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
         guard forward != 0 else { return }
         let amount = event.hasPreciseScrollingDeltas ? forward * Self.trackpadStep : forward * Self.wheelStep
-        zoom(by: Float(exp(-min(max(amount, -Self.largestStep), Self.largestStep))), at: convert(event.locationInWindow, from: nil), animated: false)
+        zoom(by: Float(exp(-amount.clamped(to: -Self.largestStep...Self.largestStep))), at: convert(event.locationInWindow, from: nil), animated: false)
     }
 
     override func magnify(with event: NSEvent) {

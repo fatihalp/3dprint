@@ -201,9 +201,10 @@ extension PrinterCommand {
 
     static func move(_ axis: Axis, by distance: Double) -> PrinterCommand {
         let sign = distance >= 0 ? "+" : ""
+        let name = axis.rawValue.uppercased()
         return PrinterCommand(
             .moveAxis,
-            label: "Hareket: \(axis.rawValue.uppercased()) \(sign)\(Int(distance)) mm",
+            label: String(localized: "Move: \(name) \(sign)\(Int(distance)) mm"),
             params: ["axes": axis.rawValue, "distance": distance]
         )
     }
@@ -290,11 +291,5 @@ extension PrinterCommand {
 
     private static func fanPWM(percent: Int) -> Int {
         Int((Double(percent.clamped(to: PrinterLimits.fanPercent)) / 100 * 255).rounded())
-    }
-}
-
-extension Int {
-    func clamped(to range: ClosedRange<Int>) -> Int {
-        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
     }
 }

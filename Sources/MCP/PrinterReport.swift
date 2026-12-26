@@ -10,7 +10,7 @@ enum PrinterReport {
 
         var report: JSONObject = [
             "printer_name": value(status.printerName),
-            "model": live ? (status.modelName ?? "Elegoo Centauri Carbon 2") : "Elegoo Centauri Carbon 2",
+            "model": live ? status.model : PrinterStatus.defaultModelName,
             "firmware_version": value(status.firmwareVersion),
             "printer_ip": printerIP,
             "connected": isConnected,
@@ -51,7 +51,7 @@ enum PrinterReport {
             "pause_reason": value(status.pauseReason),
             "exceptions": live ? status.alerts : null,
             "exception_details": live ? status.alerts.map { "\($0): \(PrinterAlert.describe($0))" } : null,
-            "last_update_iso8601": live ? (lastUpdate.map { ISO8601DateFormatter().string(from: $0) } ?? null) : null
+            "last_update_iso8601": live ? (lastUpdate.map(Format.iso8601) ?? null) : null
         ]
         if let note, !note.isEmpty { report["connection_note"] = note }
         return report

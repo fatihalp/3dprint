@@ -14,7 +14,7 @@ struct ZoomableImage: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let shown = clamp(zoom * pinch, to: Self.zoomRange)
+            let shown = (zoom * pinch).clamped(to: Self.zoomRange)
             let moved = limited(offset + drag, zoom: shown, in: proxy.size)
             Image(nsImage: image)
                 .resizable()
@@ -42,7 +42,7 @@ struct ZoomableImage: View {
     }
 
     private func set(_ value: CGFloat, in size: CGSize) {
-        let updated = clamp(value, to: Self.zoomRange)
+        let updated = value.clamped(to: Self.zoomRange)
         offset = limited(offset * (updated / zoom), zoom: updated, in: size)
         zoom = updated
     }
@@ -61,10 +61,9 @@ struct ZoomableImage: View {
 
     private func limited(_ offset: CGSize, zoom: CGFloat, in size: CGSize) -> CGSize {
         let x = size.width * (zoom - 1) / 2, y = size.height * (zoom - 1) / 2
-        return CGSize(width: clamp(offset.width, to: -x...x), height: clamp(offset.height, to: -y...y))
+        return CGSize(width: offset.width.clamped(to: -x...x), height: offset.height.clamped(to: -y...y))
     }
 }
 
-private func clamp(_ value: CGFloat, to range: ClosedRange<CGFloat>) -> CGFloat { min(max(value, range.lowerBound), range.upperBound) }
 private func + (left: CGSize, right: CGSize) -> CGSize { CGSize(width: left.width + right.width, height: left.height + right.height) }
 private func * (size: CGSize, factor: CGFloat) -> CGSize { CGSize(width: size.width * factor, height: size.height * factor) }

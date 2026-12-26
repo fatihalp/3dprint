@@ -57,7 +57,21 @@ enum Format {
         return "\(bytes(free)) / \(bytes(total))"
     }
 
+    static func millimetres(_ value: Double) -> String {
+        "\(value.formatted(.number.precision(.fractionLength(2)))) mm"
+    }
+
+    static func iso8601(_ date: Date) -> String {
+        date.formatted(.iso8601)
+    }
+
     private static func verbatim(_ date: Date, _ format: Date.FormatString) -> String {
         date.formatted(Date.VerbatimFormatStyle(format: format, locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent, calendar: .autoupdatingCurrent))
+    }
+}
+
+extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self {
+        min(max(self, range.lowerBound), range.upperBound)
     }
 }

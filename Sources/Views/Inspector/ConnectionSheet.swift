@@ -43,19 +43,7 @@ struct ConnectionSheet: View {
 }
 
 struct MCPConfigPopover: View {
-    private var configuration: String {
-        let path = Bundle.main.executablePath ?? "/Applications/3D Print.app/Contents/MacOS/3D Print"
-        return """
-        {
-          "mcpServers": {
-            "3dprint": {
-              "command": "\(path)",
-              "args": ["--mcp"]
-            }
-          }
-        }
-        """
-    }
+    private var configuration: String { MCPServer.clientConfigurationJSON }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.sm) {

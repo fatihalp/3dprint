@@ -135,6 +135,8 @@ struct CameraTile: View {
                         .resizable()
                         .interpolation(.high)
                         .aspectRatio(contentMode: camera.fillsFrame || style == .thumbnail ? .fill : .fit)
+                } else {
+                    SkeletonBlock(cornerRadius: Radius.sm)
                 }
             }
             .overlay(alignment: .bottomLeading) { nameplate.padding(Spacing.xs) }

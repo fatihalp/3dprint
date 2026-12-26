@@ -42,6 +42,6 @@ extension PrinterBridge {
 
     private func caption(for data: Data, camera: CameraProfile, savePath: String?) -> String {
         let dimensions = NSImage(data: data).map { " (\(Int($0.size.width))x\(Int($0.size.height)))" } ?? ""
-        return "Captured JPEG snapshot from \(camera.name) [\(camera.brand.rawValue)]\(dimensions), \(data.count) bytes at \(ISO8601DateFormatter().string(from: Date())).\(Self.save(data, to: savePath))"
+        return "Captured JPEG snapshot from \(camera.name) [\(camera.brand.rawValue)]\(dimensions), \(data.count) bytes at \(Format.iso8601(Date())).\(Self.save(data, to: savePath))"
     }
 }

@@ -14,7 +14,14 @@ struct TestPrintCard: View {
                     Spacer()
                     if test.canCancel { Button("Cancel") { test.cancel() }.controlSize(.small) }
                 }
+                if let progress = test.activity.uploadProgress {
+                    ProgressView(value: progress).tint(.accentColor)
+                }
                 Text("Printing from slot A\(test.slot + 1). Check the camera: the bed must be empty and clean.").font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: Spacing.sm) {
+                    ForEach(TestPart.Step.allCases) { row($0) }
+                }
+                .skeleton(true)
             } else if let error = test.errorMessage {
                 notice(error, tone: .critical)
             } else {

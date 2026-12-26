@@ -27,7 +27,7 @@ struct SettingsCard: View {
             ("Plate side", String(localized: "Textured PEI (A)")),
             ("Nozzle", "\(settings.nozzle) °C"),
             ("Bed", "\(settings.bed) °C"),
-            ("Layer", millimetres(settings.layerHeight)),
+            ("Layer", Format.millimetres(settings.layerHeight)),
             ("Walls", "\(settings.wallLoops)"),
             ("Infill", "\(Format.percent(settings.infillPercent)) \(settings.infillPattern.title)"),
             ("Support", settings.support ? String(localized: "On") : String(localized: "Off")),
@@ -60,7 +60,7 @@ struct SettingsCard: View {
         Stepper(
             onIncrement: { value.wrappedValue = min(range.upperBound, value.wrappedValue + step) },
             onDecrement: { value.wrappedValue = max(range.lowerBound, value.wrappedValue - step) },
-            label: { row(label, millimetres(value.wrappedValue)) }
+            label: { row(label, Format.millimetres(value.wrappedValue)) }
         )
     }
 
@@ -71,6 +71,4 @@ struct SettingsCard: View {
             Text(value).monospacedDigit()
         }
     }
-
-    private func millimetres(_ value: Double) -> String { "\(value.formatted(.number.precision(.fractionLength(2)))) mm" }
 }

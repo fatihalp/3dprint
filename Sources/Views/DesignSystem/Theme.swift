@@ -20,6 +20,8 @@ enum Surface {
     static let panel = Color(white: 0.125)
     static let card = Color.white.opacity(0.055)
     static let control = Color.white.opacity(0.08)
+    static let hover = Color.white.opacity(0.095)
+    static let border = Color.white.opacity(0.08)
     static let selection = Color.accentColor.opacity(0.24)
 }
 
@@ -83,10 +85,12 @@ enum Pasteboard {
 
 extension View {
     func card(padding: CGFloat = Spacing.md) -> some View {
-        self
+        let shape = RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+        return self
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+            .background(Surface.card, in: shape)
+            .overlay(shape.strokeBorder(Surface.border, lineWidth: 0.5))
     }
 
     func requiresConnection(_ isConnected: Bool) -> some View {
