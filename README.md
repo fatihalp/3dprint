@@ -1,6 +1,6 @@
 # 3D Print
 
-Native macOS app for monitoring and controlling an Elegoo Centauri Carbon 2 over the local network. It previews, slices and prints models without opening ElegooSlicer, shows live cameras, and has a menu bar widget and a built-in MCP server for AI assistants.
+Native macOS app for monitoring and controlling an Elegoo Centauri Carbon 2 over the local network. It previews, slices and prints models without opening ElegooSlicer, shows live cameras, watches prints with AI, can be followed from an iOS or Android phone, and has a menu bar widget and a built-in MCP server for AI assistants.
 
 ## Requirements
 
@@ -45,7 +45,22 @@ The **Print** (Yazdır) tab takes a `.stl`, `.obj`, `.3mf` (one object) or `.gco
 
 Heated-bed leveling never runs for a print: the option stays off and every `BED_MESH_CALIBRATE` line is commented out.
 
-**Improve with AI** (Yapay zeka ile iyileştir) uses Apple's on-device model when it is available. Otherwise it uses the installed `claude` command with its own sign-in, and first shows which data leaves the Mac: measurements and settings, never the model file. Answers may only change listed settings within safe limits; anything else is ignored. Without AI the rules still work. The app stores no API key.
+**Improve with AI** (Yapay zeka ile iyileştir) uses Apple's on-device model when it is available. Otherwise it uses the installed `claude` command with its own sign-in, and first shows which data leaves the Mac: measurements and settings, never the model file. Answers may only change listed settings within safe limits; anything else is ignored. Without AI the rules still work. This feature needs no API key.
+
+## Phone and AI Watch
+
+Open **Phone and AI watch** (Telefon ve yapay zeka takibi) in the … menu. The Mac has to stay on, in the printer's network, with the app open; it does not fall asleep during a print.
+
+- **Phone:** the iOS and Android app in [`mobile/`](mobile/README.md) shows the camera with the printer's state and the AI's verdict on it, the progress, temperatures and alerts. It works from anywhere without a fixed IP address, through your own relay server in [`relay/`](relay/README.md) (Laravel Reverb). Enter the server's address and setup key once, then scan the QR code with the phone. Camera pictures are uploaded only while a phone is watching, about 3 per second. The phone can only watch. There are no push notifications: the state is shown while the app is open.
+- **AI watch:** with a Gemini API key the app lets Gemini look for a failed print, also without the phone app:
+  - nothing is checked while the printer heats, homes or is paused;
+  - every 2 minutes during the first 15 minutes, and while the first 3 layers take longer (up to 45 minutes);
+  - then after 5, 10, 20 and at most every 30 minutes while all is well, about 30 checks in 10 hours;
+  - a suspicion is looked at again after one minute and counts as a problem only when the second picture shows it too;
+  - errors and dark pictures make the checks rarer, not more frequent.
+
+  It only reports. It never pauses or stops a print. Each check sends one picture and the progress to Google. The key is kept in the macOS Keychain.
+- One camera is used for both, the printer's own unless you choose another. Pictures of other cameras are not sent.
 
 ## Language
 
@@ -61,7 +76,10 @@ Sources/
   Services/                  MQTT client, upload and start, slicing, G-code reader, AI, cameras
   ViewModels/                printer, print job, camera and console state (@MainActor)
   MCP/                       stdio MCP server, socket to the running app, tool definitions
+  */Remote/                  phone relay and AI watch: check schedule, Gemini, relay client, settings
   Views/                     SwiftUI: design system, inspector tabs, print preview, camera, console, menu bar
+relay/                       relay server for the phone (Laravel Reverb)
+mobile/                      phone app for iOS and Android (Flutter)
 ```
 
 - The printer accepts only a few clients. `--mcp` processes ask the open app through a private Unix socket in Application Support and connect on their own only while it is closed. One session keeps working when the app opens or closes, and it gives up its own connection within five seconds of the app opening.

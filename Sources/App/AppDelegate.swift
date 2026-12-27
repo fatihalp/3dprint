@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let camera: CameraViewModel
     private let job: PrintJobViewModel
     private let test: TestPrintViewModel
+    private let watch: PrintWatchViewModel
+    private let remote: RemoteViewModel
     private let navigation = Navigation()
 
     override init() {
@@ -22,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         camera = CameraViewModel(printerHost: { printer.settings.ip })
         job = PrintJobViewModel(printer: printer)
         test = TestPrintViewModel(printer: printer, camera: camera)
+        watch = PrintWatchViewModel(printer: printer, camera: camera)
+        remote = RemoteViewModel(printer: printer, camera: camera, watch: watch)
         host = AppHost(printer: printer, camera: camera, job: job, navigation: navigation)
         bridge = PrinterBridge(sharing: client, host: host)
         super.init()
@@ -44,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 880, height: 540)
-        window.contentView = NSHostingView(rootView: ContentView(camera: camera, printer: printer, job: job, test: test, navigation: navigation))
+        window.contentView = NSHostingView(rootView: ContentView(camera: camera, printer: printer, job: job, test: test, watch: watch, remote: remote, navigation: navigation))
         window.center()
         window.setFrameAutosaveName("3DPrintMainWindow")
         window.makeKeyAndOrderFront(nil)
@@ -53,6 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         printer.onConnected = { [weak camera] in camera?.printerDidConnect() }
         camera.start()
         printer.start()
+        watch.start()
+        remote.start()
         host.showWindow = { [weak window] in window?.orderFrontRegardless() }
         MCPSocket.serve(with: bridge)
         menuBar = MenuBarController(printer: printer) { [weak self] in self?.showMainWindow() }
@@ -75,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         camera.stop()
         job.stop()
         test.cancel()
+        watch.stop()
+        remote.stop()
         printer.stop()
     }
 

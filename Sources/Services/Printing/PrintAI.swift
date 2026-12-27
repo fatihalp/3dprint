@@ -25,7 +25,7 @@ enum PrintAI {
     private static let claudePaths = [
         NSHomeDirectory() + "/.local/bin/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"
     ]
-    private static var answerLanguage: String {
+    static var answerLanguage: String {
         let code = Locale.current.language.languageCode?.identifier ?? "en"
         return Locale(identifier: "en").localizedString(forLanguageCode: code) ?? "English"
     }

@@ -3,6 +3,7 @@ import SwiftUI
 struct StatusTab: View {
     @ObservedObject var printer: PrinterViewModel
     @ObservedObject var test: TestPrintViewModel
+    let watch: PrintWatchViewModel
     @Binding var selectedTab: InspectorTab
 
     private var status: PrinterStatus { printer.status }
@@ -16,6 +17,7 @@ struct StatusTab: View {
             } else if isReady {
                 ready
             }
+            PrintWatchCard(watch: watch) { printer.sheet = .remote }
             TemperatureStrip(status: status).card()
             FanCard(printer: printer)
             if !isReady {

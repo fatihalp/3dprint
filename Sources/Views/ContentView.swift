@@ -10,6 +10,8 @@ struct ContentView: View {
     @ObservedObject var printer: PrinterViewModel
     @ObservedObject var job: PrintJobViewModel
     let test: TestPrintViewModel
+    let watch: PrintWatchViewModel
+    let remote: RemoteViewModel
     @ObservedObject var navigation: Navigation
 
     var body: some View {
@@ -22,7 +24,7 @@ struct ContentView: View {
                 }
             }
                 .frame(minWidth: 520, idealWidth: 780, maxWidth: .infinity, maxHeight: .infinity)
-            InspectorView(printer: printer, job: job, test: test, selectedTab: $navigation.selectedTab)
+            InspectorView(printer: printer, job: job, test: test, watch: watch, selectedTab: $navigation.selectedTab)
                 .frame(minWidth: 360, idealWidth: 380, maxWidth: 440, maxHeight: .infinity)
         }
         .ignoresSafeArea(.all, edges: .top)
@@ -30,6 +32,7 @@ struct ContentView: View {
             switch sheet {
             case .connection: ConnectionSheet(printer: printer)
             case .console: ConsoleSheet(printer: printer)
+            case .remote: RemoteSheet(remote: remote, watch: watch, camera: camera)
             }
         }
         .sheet(isPresented: $camera.isManagerPresented) {

@@ -20,6 +20,7 @@ struct InspectorView: View {
     @ObservedObject var printer: PrinterViewModel
     @ObservedObject var job: PrintJobViewModel
     let test: TestPrintViewModel
+    let watch: PrintWatchViewModel
     @Binding var selectedTab: InspectorTab
     @State private var isShowingMCP = false
 
@@ -60,6 +61,7 @@ struct InspectorView: View {
 
     private var moreMenu: some View {
         Menu {
+            Button("Phone and AI watch", systemImage: "iphone") { printer.sheet = .remote }
             Button("Console", systemImage: "terminal") { printer.sheet = .console }
             Button("MCP configuration", systemImage: "point.3.connected.trianglepath.dotted") { isShowingMCP = true }
             Button("Open ElegooSlicer", systemImage: "square.stack.3d.up") { printer.openSlicer() }
@@ -119,7 +121,7 @@ struct InspectorView: View {
     @ViewBuilder
     private var tabContent: some View {
         switch selectedTab {
-        case .status: StatusTab(printer: printer, test: test, selectedTab: $selectedTab)
+        case .status: StatusTab(printer: printer, test: test, watch: watch, selectedTab: $selectedTab)
         case .filament: FilamentTab(printer: printer).requiresConnection(printer.isConnected)
         case .controls: ControlsTab(printer: printer).requiresConnection(printer.isConnected)
         case .print: PrintTab(printer: printer, job: job) { selectedTab = .status }

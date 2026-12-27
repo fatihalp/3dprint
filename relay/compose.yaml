@@ -1,0 +1,26 @@
+# One server, one domain. HTTPS certificates are created by themselves.
+x-relay: &relay
+  build: .
+  image: 3dprint-relay
+  restart: unless-stopped
+  env_file: .env
+  environment: &environment
+    DB_DATABASE: /data/database.sqlite
+    REVERB_HOST: reverb
+    REVERB_SERVER_HOST: 0.0.0.0
+    SERVER_NAME: ${RELAY_DOMAIN:?Set RELAY_DOMAIN in .env}
+
+services:
+  app:
+    <<: *relay
+    command: sh -c "touch /data/database.sqlite && php artisan migrate --force && frankenphp run --config /etc/frankenphp/Caddyfile"
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: ["data:/data", "certificates:/data/caddy"]
+
+  reverb:
+    <<: *relay
+    command: php artisan reverb:start
+
+volumes:
+  data:
+  certificates:
