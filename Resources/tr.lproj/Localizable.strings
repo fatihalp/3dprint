@@ -17,6 +17,7 @@
 "%lld h %lld min" = "%1$lld sa %2$lld dk";
 "%lld min" = "%lld dk";
 "(Suggestions out of range were ignored: %@)" = "(Sınır dışı öneri alınmadı: %@)";
+"A phone is watching" = "Telefondan izleniyor";
 "A%lld was chosen, but the printer feeds from A%lld." = "A%1$lld seçildi, yazıcı A%2$lld yuvasından besliyor.";
 "About 3D Print" = "3D Print Hakkında";
 "Access code" = "Erişim kodu";
@@ -24,10 +25,20 @@
 "Add" = "Ekle";
 "Add camera" = "Kamera ekle";
 "Add this configuration to an app such as Claude to let it watch and control the printer." = "Bu ayarı Claude gibi bir uygulamaya ekleyin; yazıcıyı izleyip yönetebilir.";
+"AI cannot judge the picture" = "Yapay zeka görüntüyü değerlendiremedi";
+"AI is looking at the print…" = "Yapay zeka baskıya bakıyor…";
+"AI sees a problem" = "Yapay zeka: sorun var";
+"AI sees no problem" = "Yapay zeka: sorun yok";
+"AI suspects a problem" = "Yapay zeka: olası sorun";
+"AI waits for the first layer" = "Yapay zeka ilk katmanı bekliyor";
+"AI watch (Gemini)" = "Yapay zeka takibi (Gemini)";
+"AI watch is off" = "Yapay zeka takibi kapalı";
+"AI watch is ready" = "Yapay zeka takibi hazır";
 "Air filter is near the end of its life" = "Hava filtresinin ömrü bitiyor";
 "All cameras" = "Tüm kameralar";
 "All cameras are hidden" = "Bütün kameralar gizli";
 "All motion and heaters switch off at once. The current print is lost." = "Bütün hareketler ve ısıtıcılar hemen kapanır. Süren baskı kaybolur.";
+"API key saved in the keychain" = "API anahtarı anahtar zincirinde kayıtlı";
 "Apple Intelligence (on this Mac)" = "Apple Intelligence (bu Mac'te)";
 "Apply" = "Uygula";
 "At least %lld °C" = "En az %lld °C";
@@ -54,6 +65,7 @@
 "Brim" = "Kenarlık";
 "Calibration" = "Kalibrasyon";
 "Camera %@" = "%@ kamerası";
+"Camera for phone and AI" = "Telefon ve yapay zeka kamerası";
 "Camera password" = "Kamera parolası";
 "Camera settings" = "Kamera ayarı";
 "Cameras" = "Kameralar";
@@ -69,6 +81,7 @@
 "Chamber overheated" = "Kabin aşırı ısındı";
 "Channel" = "Kanal";
 "Channel (101 main, 102 sub)" = "Kanal (101 ana, 102 alt)";
+"Check now" = "Şimdi kontrol et";
 "Choose a camera below to see why." = "Nedenini görmek için aşağıdan bir kamera seçin.";
 "Choose file" = "Dosya seç";
 "Choose one below to show it." = "Göstermek için aşağıdan birini seçin.";
@@ -97,6 +110,7 @@
 "Cools the printed part" = "Basılan parçayı soğutur";
 "Copied" = "Kopyalandı";
 "Copy" = "Kopyala";
+"Copy code" = "Kodu kopyala";
 "Copy configuration" = "Ayarı kopyala";
 "Could not be saved: %@" = "Kaydedilemedi: %@";
 "Creating Timelapse" = "Video hazırlıyor";
@@ -127,6 +141,7 @@
 "Enlarge" = "Büyüt";
 "Enlarge camera %@" = "%@ kamerasını büyüt";
 "Enlarge photo of %@" = "%@ fotoğrafını büyüt";
+"Enter an https address. Plain http works on the local network only." = "https ile başlayan bir adres girin. http yalnızca yerel ağda çalışır.";
 "Enter the IP address, serial number and access code." = "IP adresini, seri numarasını ve erişim kodunu girin.";
 "Enter the password for %@." = "%@ için parola girin.";
 "Error" = "Hata";
@@ -169,6 +184,11 @@
 "From below" = "Alttan";
 "From the front" = "Önden";
 "Front cover of the print head is off" = "Yazıcı kafasının ön kapağı çıkmış";
+"Gemini API key" = "Gemini API anahtarı";
+"Gemini did not answer (%lld)." = "Gemini yanıt vermedi (%lld).";
+"Gemini does not know this model." = "Gemini bu modeli tanımıyor.";
+"Gemini refused the API key." = "Gemini API anahtarını reddetti.";
+"Gemini's answer could not be understood." = "Gemini'nin yanıtı anlaşılamadı.";
 "Goal" = "Amaç";
 "Grid" = "Izgara";
 "Gyroid" = "Gyroid";
@@ -218,6 +238,7 @@
 "Loading" = "Yükleniyor";
 "Loading Filament" = "Filament yükleniyor";
 "Locked while printing" = "Baskıda kapalı";
+"Looks every 2 minutes while a print starts, then less and less, at most every 30 minutes while all is well. Each check sends one camera picture and the print's progress to Google." = "Baskı başlarken 2 dakikada bir bakar, sorun yoksa giderek seyrekleşir ve en fazla 30 dakikada bire iner. Her kontrolde bir kamera görüntüsü ve baskının ilerleme bilgisi Google'a gönderilir.";
 "Ludicrous" = "En hızlı";
 "Main" = "Ana";
 "Mainboard cannot communicate with the print head" = "Anakart yazıcı kafasıyla haberleşemiyor";
@@ -237,9 +258,12 @@
 "Move: %@ %@%lld mm" = "Hareket: %1$@ %2$@%3$lld mm";
 "Name" = "Ad";
 "New camera" = "Yeni kamera";
+"New code (signs out phones)" = "Yeni kod (telefonların erişimini keser)";
+"Next check at %@" = "Sonraki kontrol: %@";
 "No AI is available on this Mac." = "Bu Mac'te kullanılabilir yapay zeka yok.";
 "No answer" = "Yanıt yok";
 "No bed leveling data" = "Tabla ölçümü verisi yok";
+"No camera is configured." = "Tanımlı kamera yok.";
 "No commands yet" = "Henüz komut yok";
 "No filament detected in the head" = "Kafada filament algılanmadı";
 "no G-code was created" = "G-code oluşmadı";
@@ -252,6 +276,7 @@
 "No video" = "Video yok";
 "None" = "Yok";
 "Normal" = "Normal";
+"Not connected" = "Bağlı değil";
 "Now %@" = "Şu an %@";
 "Nozzle" = "Nozul";
 "nozzle %lld °C" = "nozul %lld °C";
@@ -271,6 +296,7 @@
 "Other" = "Diğer";
 "Out of filament" = "Filament bitti";
 "Outer wall" = "Dış duvar";
+"Pairing code" = "Eşleştirme kodu";
 "Parameters must be valid JSON, for example {\"power\": 0}." = "Değerler geçerli JSON olmalı, örneğin {\"power\": 0}.";
 "Part" = "Parça";
 "Part fan error" = "Parça fanı hatası";
@@ -283,6 +309,8 @@
 "Paused" = "Duraklatıldı";
 "Pausing" = "Duraklatılıyor";
 "PETG: slower walls reduce stringing." = "PETG: duvar yavaşlatıldı, ip bırakması azalır.";
+"Phone" = "Telefon";
+"Phone and AI watch" = "Telefon ve yapay zeka takibi";
 "Picture of %@ saved to Downloads" = "%@ görüntüsü İndirilenler'e kaydedildi";
 "Pictures always come from the main stream at the highest resolution the camera offers." = "Görüntü her zaman ana akıştan, kameranın verdiği en yüksek çözünürlükte alınır.";
 "PID Calibrating" = "Isıtıcı ayarlanıyor";
@@ -328,6 +356,8 @@
 "Refresh" = "Yenile";
 "Refresh interval" = "Yenileme aralığı";
 "Relative to Balanced: Silent 0.5x · Balanced 1x · Sport 1.3x · Ludicrous 1.6x. Estimates: Elegoo uses these factors for the earlier Centauri Carbon and has published none for the Centauri Carbon 2." = "Dengeli hıza göre: Sessiz 0,5x · Dengeli 1x · Hızlı 1,3x · En hızlı 1,6x. Tahminidir: Elegoo bu oranları önceki Centauri Carbon için kullanıyor, Centauri Carbon 2 için yayımlamadı.";
+"Relay server" = "Röle sunucusu";
+"Remove key" = "Anahtarı sil";
 "Resonance Testing" = "Titreşim ölçülüyor";
 "Response" = "Yanıt";
 "Resume" = "Sürdür";
@@ -337,6 +367,7 @@
 "RTSP address" = "RTSP adresi";
 "Save" = "Kaydet";
 "Save picture" = "Görüntüyü kaydet";
+"Scan this code in the phone app. Whoever has it can see the camera and the printer." = "Bu kodu telefon uygulamasında okutun. Koda sahip olan herkes kamerayı ve yazıcıyı görebilir.";
 "Searching for the printer on the network…" = "Yazıcı ağda aranıyor…";
 "Section" = "Bölüm";
 "Select All" = "Tümünü Seç";
@@ -346,6 +377,8 @@
 "Sending to the printer… %@" = "Yazıcıya gönderiliyor… %@";
 "Sent" = "Gönderilen";
 "Serial number" = "Seri numarası";
+"Set up" = "Kur";
+"Setup key" = "Kurulum anahtarı";
 "Show all cameras" = "Bütün kameraları göster";
 "Show all cameras (Esc)" = "Bütün kameraları göster (Esc)";
 "Show camera %@" = "%@ kamerasını göster";
@@ -412,6 +445,9 @@
 "The file may change these speeds again while printing." = "Baskı sürerken dosya bu hızları yeniden değiştirebilir.";
 "The full printer status has not arrived yet." = "Yazıcının tam durumu henüz alınamadı.";
 "The G-code file could not be read." = "G-code dosyası okunamadı.";
+"The Gemini model name is not valid." = "Gemini model adı geçerli değil.";
+"The Gemini usage limit is reached." = "Gemini kullanım sınırına ulaşıldı.";
+"The keychain refused to save: %@" = "Anahtar zinciri kaydetmedi: %@";
 "The method must be a number, for example 1029." = "Yöntem bir sayı olmalı, örneğin 1029.";
 "The model could not be read." = "Model okunamadı.";
 "The model does not fit on the bed. Try turning it." = "Model tablaya sığmıyor. Çevirmeyi deneyin.";
@@ -439,6 +475,9 @@
 "The printer reports an error: %@ (%@)" = "Yazıcı hata veriyor: %1$@ (%2$@)";
 "The printer sent broken data." = "Yazıcıdan bozuk veri geldi.";
 "The printer stopped responding." = "Yazıcı yanıt vermeyi bıraktı.";
+"The relay server is not set up or is under maintenance." = "Röle sunucusu kurulmamış ya da bakımda.";
+"The relay server no longer knows this Mac. Connect again." = "Röle sunucusu bu Mac'i artık tanımıyor. Yeniden bağlanın.";
+"The relay server reported an error (%lld)." = "Röle sunucusu hata bildirdi (%lld).";
 "The RTSP address is empty." = "RTSP adresi boş.";
 "The rule-based recommendation applies." = "Kural tabanlı öneri geçerli.";
 "The slicer did not apply the requested setting: %@" = "Dilimleyici istenen ayarı uygulamadı: %@";
@@ -448,8 +487,10 @@
 "The upload finished, but %@ is missing from the printer's file list." = "Gönderim bitti ama %@ yazıcının dosya listesinde görünmüyor.";
 "These values are on the printer's screen under Settings › Network › LAN Only Mode." = "Bu değerler yazıcının ekranında, Ayarlar › Ağ › Yalnız LAN altındadır.";
 "Thick layers and little infill for a quick trial." = "Kalın katman ve az dolgu, hızlı deneme için.";
+"This address is not a 3D Print relay server." = "Bu adres bir 3D Print röle sunucusu değil.";
 "This camera needs ffmpeg (brew install ffmpeg)." = "Bu kamera için ffmpeg gerekli (brew install ffmpeg).";
 "This command can start bed leveling, which is off in this app." = "Bu komut tabla ölçümünü başlatabilir; ölçüm bu uygulamada kapalıdır.";
+"This Mac must stay on and near the printer." = "Bu Mac açık ve yazıcıyla aynı ağda kalmalı.";
 "Thumbnail" = "Küçük resim";
 "Thumbnail could not be read" = "Küçük resim okunamadı";
 "Tile size" = "Kare boyu";
@@ -495,9 +536,11 @@
 "Window" = "Pencere";
 "Wrong access code." = "Erişim kodu yanlış.";
 "Wrong plate side: %@." = "Tabla yüzü yanlış: %@.";
+"Wrong setup key." = "Kurulum anahtarı yanlış.";
 "X axis motor error" = "X ekseni motor hatası";
 "Y axis motor error" = "Y ekseni motor hatası";
 "Yes" = "Var";
+"Your own relay server passes the picture and status on, so no fixed IP address is needed." = "Görüntüyü ve durumu kendi röle sunucunuz iletir, sabit IP gerekmez.";
 "Z axis could not be homed" = "Z ekseni sıfırlanamadı";
 "Zoom in" = "Yakınlaş";
 "Zoom out" = "Uzaklaş";

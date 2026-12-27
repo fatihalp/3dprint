@@ -1,0 +1,9 @@
+{$SERVER_NAME::80} {
+	root * /app/public
+
+	# Phones connect to Reverb on the same address and port as the API.
+	@socket path /app/*
+	reverse_proxy @socket {$REVERB_UPSTREAM:reverb:8080}
+
+	php_server
+}

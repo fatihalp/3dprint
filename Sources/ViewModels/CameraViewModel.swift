@@ -9,6 +9,7 @@ final class CameraViewModel: ObservableObject {
     @Published private(set) var cameras: [CameraProfile]
     @Published private(set) var selectedID: UUID?
     @Published private(set) var focusedID: UUID?
+    @Published private var sharedID: UUID?
     @Published private(set) var isPaused = false
     @Published private(set) var toast: String?
     @Published private var preferences: [UUID: CameraTilePreference]
@@ -28,7 +29,26 @@ final class CameraViewModel: ObservableObject {
         preferences = repository.loadTilePreferences()
         let savedID = repository.loadSelectedID()
         selectedID = profiles.contains { $0.id == savedID } ? savedID : profiles.first?.id
+        sharedID = repository.loadSharedID()
         profiles.forEach { feeds[$0.id] = makeFeed($0) }
+    }
+
+    /// The only camera whose pictures leave the Mac, for the phone and the AI. The printer's own camera unless another is chosen.
+    var sharedCamera: CameraProfile? {
+        cameras.first { $0.id == sharedID } ?? cameras.first { $0.brand == .cc2Internal } ?? cameras.first
+    }
+
+    func share(_ id: UUID) {
+        sharedID = id
+        repository.saveSharedID(id)
+    }
+
+    /// Works for hidden and paused cameras too: without a recent picture on the wall it takes a new one.
+    func sharedPicture(maxAge: TimeInterval) async throws -> Data {
+        guard let camera = sharedCamera else { throw OperationError(message: String(localized: "No camera is configured.")) }
+        let feed = feed(for: camera.id)
+        if let jpeg = feed.latestJPEG, let takenAt = feed.lastFrameAt, Date().timeIntervalSince(takenAt) <= maxAge { return jpeg }
+        return try await SnapshotService.capture(from: camera, printerHost: printerHost())
     }
 
     var activeCamera: CameraProfile? {

@@ -1,0 +1,7 @@
+.env
+.git
+vendor
+tests
+database/*.sqlite*
+storage/logs/*
+storage/app/private/*

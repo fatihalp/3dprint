@@ -6,7 +6,7 @@ final class PrinterViewModel: ObservableObject {
     enum LinkState { case disconnected, connecting, connected }
 
     enum Sheet: String, Identifiable {
-        case connection, console
+        case connection, console, remote
         var id: String { rawValue }
     }
 

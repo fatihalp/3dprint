@@ -4,6 +4,7 @@ struct CameraRepository {
     private static let profilesKey = "cc2.cameras.v1"
     private static let tilesKey = "cc2.cameraTiles.v1"
     private static let selectedKey = "cc2.selectedCameraID.v1"
+    private static let sharedKey = "cc2.sharedCameraID.v1"
 
     private let defaults = UserDefaults.standard
 
@@ -39,5 +40,13 @@ struct CameraRepository {
 
     func saveSelectedID(_ id: UUID?) {
         defaults.set(id?.uuidString, forKey: Self.selectedKey)
+    }
+
+    func loadSharedID() -> UUID? {
+        defaults.string(forKey: Self.sharedKey).flatMap(UUID.init(uuidString:))
+    }
+
+    func saveSharedID(_ id: UUID?) {
+        defaults.set(id?.uuidString, forKey: Self.sharedKey)
     }
 }
