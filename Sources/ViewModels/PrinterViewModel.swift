@@ -17,6 +17,7 @@ final class PrinterViewModel: ObservableObject {
 
     private static let feedbackDuration: Duration = .seconds(3)
     private static let searchInterval: Duration = .seconds(5)
+    private static let slotCheckInterval: TimeInterval = 5
     private static let slicerURL = URL(fileURLWithPath: "/Applications/ElegooSlicer.app")
     private static let fallbackName = "Centauri Carbon 2"
 
@@ -29,6 +30,9 @@ final class PrinterViewModel: ObservableObject {
     @Published private(set) var status = PrinterStatus()
     @Published private(set) var jobThumbnail: NSImage?
     @Published private(set) var feedback: Feedback?
+    @Published var sparesIgnoreColor = SpareSpools.ignoresColor {
+        didSet { SpareSpools.ignoresColor = sparesIgnoreColor }
+    }
 
     let console = CommandConsole()
     var onConnected: (() -> Void)?
@@ -38,6 +42,9 @@ final class PrinterViewModel: ObservableObject {
     private var searchTask: Task<Void, Never>?
     private var feedbackTask: Task<Void, Never>?
     private var thumbnailRequestedFor: String?
+    private var runout = RunoutWatch()
+    private var slotsCheckedAt = Date.distantPast
+    private var isRestoringLabels = false
 
     init(client: CC2Client) {
         self.client = client
@@ -242,6 +249,36 @@ final class PrinterViewModel: ObservableObject {
         JobMemory.sync(&updated)
         if updated != status { status = updated }
         requestThumbnailIfNeeded(for: updated.filename)
+        continueAfterRunout()
+        restoreSpoolLabels()
+    }
+
+    private func continueAfterRunout() {
+        guard registration == .accepted else { return }
+        if runout.shouldResume(status) {
+            perform(.resume)
+        } else if RunoutWatch.isWaiting(status), Date().timeIntervalSince(slotsCheckedAt) >= Self.slotCheckInterval {
+            slotsCheckedAt = Date()
+            client.send(.refreshCanvas)
+        }
+    }
+
+    private func restoreSpoolLabels() {
+        guard registration == .accepted, !isRestoringLabels, let relabel = SpareSpools.finished(in: status).first else { return }
+        guard SpareSpools.isUnchanged(relabel, in: status) else {
+            SpareSpools.forget(relabel)
+            return
+        }
+        isRestoringLabels = true
+        Task {
+            if await client.request(.editFilament(slot: relabel.slot, profile: relabel.original))?.isSuccess == true {
+                SpareSpools.forget(relabel)
+                _ = await client.request(.refreshCanvas)
+            } else {
+                try? await Task.sleep(for: Self.searchInterval)
+            }
+            isRestoringLabels = false
+        }
     }
 
     private func requestThumbnailIfNeeded(for filename: String?) {

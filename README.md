@@ -86,6 +86,7 @@ mobile/                      phone app for iOS and Android (Flutter)
 - Files are uploaded with HTTP `PUT /upload` in 1 MiB chunks, then checked against the file list of the printer. A start counts only when the printer confirms it or reports that file as printing.
 - The printer sends its status as partial updates. The state stays unknown until a full report arrives.
 - The printer names the cause of a pause only once. The app keeps it until the job prints on, also after a restart (`JobMemory`). When the app was closed at that moment the cause is unknown, and it says so.
+- When a spool runs out, the printer switches only to a slot whose label (brand, material, name, color) is the same, and labels can be changed only before a print. With **Any color** on, the app therefore gives the other spools of the same material the label of the chosen slot when a print starts, and puts their own labels back after it (`SpareSpools`). If no spare is left, the app resumes the print ten seconds after the empty slot is filled (`RunoutWatch`); it must be open for this.
 - The file of a print that is uploaded from this Mac, by the app or over MCP, opens in the Print tab by itself. Prints started elsewhere show the printer's thumbnail.
 - The app is always dark. Colours, surfaces and spacing are defined once in `Views/DesignSystem/Theme.swift`; colour is used for state only.
 - The speed ratios (0.5x, 1x, 1.3x, 1.6x) are estimates. ElegooSlicer's control page uses them for the first Centauri Carbon and gives none for the Centauri Carbon 2.

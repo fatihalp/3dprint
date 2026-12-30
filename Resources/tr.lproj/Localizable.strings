@@ -532,7 +532,6 @@
 "Walls" = "Duvar";
 "walls %@" = "duvar %@";
 "Walls carry the load: 5 walls and gyroid infill that resists every direction." = "Yükü duvarlar taşır: 5 duvar ve her yöne dayanan gyroid dolgu.";
-"When a spool runs out, continues from a slot with the same filament." = "Makara bitince aynı filamentin olduğu yuvadan sürdürür.";
 "Window" = "Pencere";
 "Wrong access code." = "Erişim kodu yanlış.";
 "Wrong plate side: %@." = "Tabla yüzü yanlış: %@.";
@@ -544,3 +543,7 @@
 "Z axis could not be homed" = "Z ekseni sıfırlanamadı";
 "Zoom in" = "Yakınlaş";
 "Zoom out" = "Uzaklaş";
+"Any color" = "Renk fark etmesin";
+"If the spool runs out, the print continues from %@, in any color." = "Makara biterse baskı, rengine bakılmadan %@ yuvasından sürer.";
+"Uses every spool of the same material as a backup. Turn it off for parts whose color matters." = "Aynı malzemeden her makarayı yedek sayar. Rengi önemli parçalarda kapat.";
+"When a spool runs out, continues from a slot with the same filament. If there is none, continues as soon as the empty slot is filled." = "Makara bitince aynı filamentin olduğu yuvadan sürdürür. Yoksa biten yuvaya makara takılınca kendisi sürdürür.";

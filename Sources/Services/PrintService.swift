@@ -25,6 +25,7 @@ struct PrintService: Sendable {
 
     func start(_ name: String, options: PrintOptions, status: @Sendable () async -> PrinterStatus) async throws {
         Self.log.notice("start \(name, privacy: .public) from slot A\(options.slot + 1)")
+        await prepareSpares(for: options.slot, in: await status())
         if let response = await client.request(.startFile(name, options: options)) {
             guard response.isSuccess else {
                 throw OperationError(message: String(localized: "The printer refused to start: \(response.message) (\(String(response.errorCode)))"))
@@ -38,5 +39,14 @@ struct PrintService: Sendable {
             try await Task.sleep(for: .seconds(1))
         }
         throw OperationError(message: String(localized: "The printer did not answer the start command and is not printing \(name)."))
+    }
+
+    private func prepareSpares(for slot: Int, in status: PrinterStatus) async {
+        for relabel in SpareSpools.relabels(for: slot, in: status) {
+            SpareSpools.remember(relabel)
+            guard await client.request(.editFilament(slot: relabel.slot, profile: relabel.label))?.isSuccess != true else { continue }
+            Self.log.error("spare spool A\(relabel.slot + 1) could not be prepared")
+        }
+        _ = await client.request(.refreshCanvas, timeout: Self.listTimeout)
     }
 }

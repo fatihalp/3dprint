@@ -84,6 +84,7 @@ struct FilamentSlot: Identifiable, Equatable {
     var brand: String
     var filamentType: String
     var material: String
+    var code: String
     var colorHex: String
     var rawStatus: Int
     var minTemperature: Int?
@@ -128,6 +129,7 @@ struct FilamentSlot: Identifiable, Equatable {
             brand: brand.isEmpty ? FilamentProfile.defaultBrand : brand,
             type: type,
             name: material.isEmpty ? type : material,
+            code: code,
             colorHex: colorHex.isEmpty ? FilamentProfile.defaultColorHex : colorHex,
             minTemperature: minTemperature ?? FilamentProfile.defaultMinTemperature,
             maxTemperature: maxTemperature ?? FilamentProfile.defaultMaxTemperature
@@ -141,6 +143,7 @@ struct FilamentSlot: Identifiable, Equatable {
         brand = tray.string("brand") ?? ""
         filamentType = type
         material = name.isEmpty ? type : name
+        code = tray.string("filament_code") ?? ""
         colorHex = tray.string("filament_color") ?? ""
         rawStatus = tray.int("status") ?? 0
         minTemperature = tray.int("filament_min_temp")

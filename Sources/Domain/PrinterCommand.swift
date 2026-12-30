@@ -113,7 +113,7 @@ struct PrintOptions: Equatable {
     var slot = 0
 }
 
-struct FilamentProfile: Equatable {
+struct FilamentProfile: Codable, Equatable {
     static let defaultBrand = "ELEGOO"
     static let defaultType = "PLA"
     static let defaultColorHex = "#16803C"
@@ -123,6 +123,7 @@ struct FilamentProfile: Equatable {
     var brand = defaultBrand
     var type = defaultType
     var name = defaultType
+    var code = ""
     var colorHex = defaultColorHex
     var minTemperature = defaultMinTemperature
     var maxTemperature = defaultMaxTemperature
@@ -272,7 +273,7 @@ extension PrinterCommand {
             "brand": profile.brand.isEmpty ? FilamentProfile.defaultBrand : profile.brand,
             "filament_type": type,
             "filament_name": profile.name.isEmpty ? type : profile.name,
-            "filament_code": "",
+            "filament_code": profile.code,
             "filament_color": profile.normalizedColorHex,
             "filament_min_temp": profile.minTemperature,
             "filament_max_temp": profile.maxTemperature

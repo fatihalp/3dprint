@@ -14,12 +14,20 @@ struct FilamentTab: View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
             SlotPicker(status: printer.status, selection: index) { chosen = $0 }
             detail
-            ToggleRow(
-                title: "Switch to a backup spool",
-                subtitle: "When a spool runs out, continues from a slot with the same filament.",
-                value: printer.status.autoRefill
-            ) { printer.perform(.setAutoRefill($0)) }
-                .card()
+            VStack(alignment: .leading, spacing: Spacing.md) {
+                ToggleRow(
+                    title: "Switch to a backup spool",
+                    subtitle: "When a spool runs out, continues from a slot with the same filament. If there is none, continues as soon as the empty slot is filled.",
+                    value: printer.status.autoRefill
+                ) { printer.perform(.setAutoRefill($0)) }
+                ToggleRow(
+                    title: "Any color",
+                    subtitle: "Uses every spool of the same material as a backup. Turn it off for parts whose color matters.",
+                    value: printer.sparesIgnoreColor
+                ) { printer.sparesIgnoreColor = $0 }
+                    .disabled(printer.status.autoRefill != true)
+            }
+            .card()
         }
     }
 
@@ -93,6 +101,7 @@ private struct FilamentEditor: View {
                 Button("Cancel") { isPresented = false }
                 Spacer()
                 Button("Save") {
+                    profile.code = ""
                     printer.perform(.editFilament(slot: slotIndex, profile: profile))
                     isPresented = false
                 }

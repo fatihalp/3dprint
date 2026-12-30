@@ -85,7 +85,12 @@ final class PrintJobViewModel: ObservableObject {
     var confirmationMessage: String {
         let slotText = tray.map { String(localized: "Does slot A\($0.id + 1) really hold \($0.displayName)?") } ?? ""
         let report = sliced?.report
-        return String(localized: "Is the bed empty and clean? \(slotText)\n\(Format.duration(report?.seconds ?? 0)), \(Int((report?.grams ?? 0).rounded())) g. Bed leveling is off.")
+        return String(localized: "Is the bed empty and clean? \(slotText)\n\(Format.duration(report?.seconds ?? 0)), \(Int((report?.grams ?? 0).rounded())) g. Bed leveling is off.") + spareNote
+    }
+
+    private var spareNote: String {
+        let names = SpareSpools.slots(for: slot, in: printer.status).map { "A\($0.id + 1)" }
+        return names.isEmpty ? "" : "\n" + String(localized: "If the spool runs out, the print continues from \(names.joined(separator: ", ")), in any color.")
     }
 
     var aiQuestion: String? {
