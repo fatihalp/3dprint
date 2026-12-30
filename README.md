@@ -15,7 +15,7 @@ Elegoo Centauri Carbon 2'yi yerel ağdan izleyen ve yöneten macOS uygulaması. 
 
 ### Önizle, dilimle, yazdır
 
-`.stl`, `.obj`, `.3mf` veya `.gcode` dosyasını aç, önerilen ayarlarla dilimle, katmanları incele ve yazdır.
+`.stl`, `.obj`, `.3mf` veya `.gcode` dosyasını aç, önerilen ayarlarla dilimle, katmanları incele ve yazdır. Ayrıntılar: [Model yazdırma](docs/yazdirma.md).
 
 ![Yazdır sekmesi: katman önizlemesi, baskı süresi ve filament ağırlığı](assets/screenshot-print.png)
 
@@ -31,7 +31,7 @@ Baskıyı telefonundan izle, hatalı baskıyı kameradan Gemini arasın. Yalnız
 
 <img src="assets/screenshot-watch.png" width="520" alt="Telefon rölesi ve Gemini takibi ayarları">
 
-Telefon için kendi röle sunucun gerekir: [`relay/`](relay/README.md). Telefon uygulaması: [`mobile/`](mobile/README.md). Mac açık, uygulama çalışır durumda kalmalıdır.
+Telefon için kendi röle sunucun gerekir: [`relay/`](relay/README.md). Telefon uygulaması: [`mobile/`](mobile/README.md). Mac açık, uygulama çalışır durumda kalmalıdır. Kurulum ve kontrol sıklığı: [Telefon ve yapay zeka takibi](docs/telefon-ve-yapay-zeka.md).
 
 ## Kurulum
 
@@ -40,6 +40,8 @@ macOS 27 ve Apple silicon gerekir. Dilimleme için ElegooSlicer kurulu olmalıd�
 1. [**3D-Print.dmg**](https://github.com/fatihalp/3dprint/releases/latest/download/3D-Print.dmg) dosyasını indir, **3D Print.app** uygulamasını **Uygulamalar**'a sürükle.
 2. Yazıcıda `Settings → Network → LAN Only Mode` ekranını aç.
 3. Uygulamada Wi-Fi düğmesine tıkla; yazıcının IP adresini, seri numarasını ve erişim kodunu gir. Mac ile yazıcı aynı ağda olmalıdır.
+
+Harici kameralar, parolalar ve ortam değişkenleri: [Yazıcı ve kamera kurulumu](docs/kurulum.md).
 
 ## MCP
 
@@ -56,6 +58,8 @@ Yapılandırmayı … menüsündeki **MCP ayarı** penceresinden kopyala ya da i
 }
 ```
 
+Tüm araçların listesi: [MCP sunucusu](docs/mcp.md).
+
 ## Geliştirme
 
 Swift 6 ve Xcode Command Line Tools yeterlidir, üçüncü taraf paket yoktur.
@@ -65,4 +69,4 @@ bash build.sh
 open "build/3D Print.app"
 ```
 
-Kaynak kod İngilizcedir, Türkçe metinler `Resources/tr.lproj` içindedir. İmza ve noter profili `SIGN_IDENTITY` ve `NOTARY_PROFILE` ile değiştirilir.
+İmzalama, dil ekleme ve mimari: [Geliştirme](docs/gelistirme.md).
