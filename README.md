@@ -2,6 +2,10 @@
 
 Native macOS app for monitoring and controlling an Elegoo Centauri Carbon 2 over the local network. It previews, slices and prints models without opening ElegooSlicer, shows live cameras, watches prints with AI, can be followed from an iOS or Android phone, and has a menu bar widget and a built-in MCP server for AI assistants.
 
+**[Download for macOS (DMG)](https://github.com/fatihalp/3dprint/releases/latest/download/3D-Print.dmg)** · [All releases](https://github.com/fatihalp/3dprint/releases)
+
+![3D Print during a print: live camera, progress, temperatures, fans and filament slots](assets/screenshot.png)
+
 ## Requirements
 
 - macOS 27 or later
@@ -10,7 +14,10 @@ Native macOS app for monitoring and controlling an Elegoo Centauri Carbon 2 over
 
 ## Download
 
-Signed and notarized builds are published on the [Releases](https://github.com/fatihalp/3dprint/releases/latest) page. Download **3D-Print.dmg**, open it and drag **3D Print.app** into **Applications**.
+1. Download [**3D-Print.dmg**](https://github.com/fatihalp/3dprint/releases/latest/download/3D-Print.dmg) (latest version, signed and notarized, Apple silicon).
+2. Open it and drag **3D Print.app** into **Applications**.
+
+Release notes and older versions are on the [Releases](https://github.com/fatihalp/3dprint/releases) page.
 
 ## Build from Source
 
