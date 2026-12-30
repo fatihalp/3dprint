@@ -6,6 +6,46 @@ Native macOS app for monitoring and controlling an Elegoo Centauri Carbon 2 over
 
 ![3D Print during a print: live camera, progress, temperatures, fans and filament slots](assets/screenshot.png)
 
+## Features
+
+The app is in Turkish; the screenshots show it during a real print.
+
+### See the print before it starts
+
+Load a model or G-code file, let the app recommend settings, slice it and look through it layer by layer. Walls, infill, supports and brim have their own colors and can be hidden. Time, filament weight and layer count are shown before anything is sent.
+
+![Print tab: layer preview with colored walls, infill and brim, print time and filament weight](assets/screenshot-print.png)
+
+### Filament and control
+
+<table>
+  <tr>
+    <th width="50%">Backup spools</th>
+    <th width="50%">Full control</th>
+  </tr>
+  <tr>
+    <td valign="top">When a spool runs out, the print continues from another slot with the same material, in any color if you like. Without a spare it resumes once the empty slot is filled.</td>
+    <td valign="top">Speed, nozzle and bed temperature, light, movement and calibration. What could spoil a running print is locked while it prints.</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshot-filament.png" alt="Filament tab: four CANVAS slots and the backup spool switches"></td>
+    <td><img src="assets/screenshot-control.png" alt="Control tab: speed, temperatures, light, movement and calibration"></td>
+  </tr>
+</table>
+
+### Phone and AI watch
+
+Follow a print from your phone through your own relay server, and let Gemini look at the camera for a failed print. It reports and never stops a print. See [Phone and AI Watch](#phone-and-ai-watch-1) for the setup.
+
+<img src="assets/screenshot-watch.png" width="520" alt="Settings for the phone relay and the Gemini AI watch">
+
+### And more
+
+- **Camera wall:** the printer's camera next to Hikvision, Dahua and RTSP cameras
+- **Test print:** one click checks the printer with a small part
+- **Menu bar widget:** the progress without opening the window
+- **MCP server:** AI assistants can prepare, check and follow prints
+
 ## Requirements
 
 - macOS 27 or later
