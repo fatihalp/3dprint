@@ -2,7 +2,9 @@
 
 Elegoo Centauri Carbon 2'yi yerel ağdan izleyen ve yöneten macOS uygulaması. Modelleri önizler, dilimler ve yazdırır; canlı kameraları gösterir.
 
-**[macOS için indir (DMG)](https://github.com/fatihalp/3dprint/releases/latest/download/3D-Print.dmg)** · [Tüm sürümler](https://github.com/fatihalp/3dprint/releases)
+<a href="https://github.com/fatihalp/3dprint/releases/latest/download/3D-Print.dmg"><img src="assets/download-button.svg" height="52" alt="macOS için indir (DMG)"></a>
+
+[Tüm sürümler](https://github.com/fatihalp/3dprint/releases)
 
 ![Baskı sırasında 3D Print: canlı kamera, ilerleme, sıcaklıklar, fanlar ve filament yuvaları](assets/screenshot.png)
 
