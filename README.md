@@ -10,7 +10,7 @@ Native macOS app for monitoring and controlling an Elegoo Centauri Carbon 2 over
 
 ## Download
 
-Signed and notarized builds are published as `dist/3D-Print.dmg`. Open the DMG and drag **3D Print.app** into **Applications**.
+Signed and notarized builds are published on the [Releases](https://github.com/fatihalp/3dprint/releases/latest) page. Download **3D-Print.dmg**, open it and drag **3D Print.app** into **Applications**.
 
 ## Build from Source
 
